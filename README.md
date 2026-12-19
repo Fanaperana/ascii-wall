@@ -82,7 +82,7 @@ cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --render-mode braill
 
 `--render-mode` is `ascii` (default), `blocks` or `braille`. `--dither` is `none`, `bayer`
 (a regular pattern, the default for blocks and braille) or `diffuse` (a grain, Floyd–Steinberg).
-Dither also works in ASCII mode. The tray has the same choices under **Render**.
+In ASCII mode, dither draws with five tones (a space and four glyphs), so the pattern shows. The tray has the same choices under **Render**.
 
 ![aurora in ascii, blocks and braille](docs/render-modes.png)
 

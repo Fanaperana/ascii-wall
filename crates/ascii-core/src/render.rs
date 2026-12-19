@@ -93,13 +93,23 @@ pub fn bayer(x: u32, y: u32) -> f32 {
 
 /// Turns `levels` (a `w x h` sub-pixel field, 0..=1) into on/off in place: 1.0 or 0.0.
 pub fn dither(levels: &mut [f32], w: usize, h: usize, kind: Dither) {
+    quantize(levels, w, h, kind, 2);
+}
+
+/// Snaps `levels` (a `w x h` field, 0..=1) in place to `steps` evenly spaced values
+/// (0, 1/(steps-1), .. 1). `kind` picks how values between two steps are split: the
+/// nearest step (None), a 4x4 ordered pattern (Bayer) or Floyd–Steinberg error diffusion.
+pub fn quantize(levels: &mut [f32], w: usize, h: usize, kind: Dither, steps: u32) {
+    let n = steps.max(2) as f32 - 1.0;
     match kind {
-        Dither::None => levels.iter_mut().for_each(|l| *l = if *l >= 0.5 { 1.0 } else { 0.0 }),
+        Dither::None => levels.iter_mut().for_each(|l| *l = (l.clamp(0.0, 1.0) * n).round() / n),
         Dither::Bayer => {
             for y in 0..h {
                 for x in 0..w {
                     let l = &mut levels[y * w + x];
-                    *l = if *l > bayer(x as u32, y as u32) { 1.0 } else { 0.0 };
+                    let v = l.clamp(0.0, 1.0) * n;
+                    let up = v.fract() > bayer(x as u32, y as u32);
+                    *l = (v.floor() + f32::from(u8::from(up))).min(n) / n;
                 }
             }
         }
@@ -108,7 +118,7 @@ pub fn dither(levels: &mut [f32], w: usize, h: usize, kind: Dither) {
                 for x in 0..w {
                     let i = y * w + x;
                     let old = levels[i];
-                    let new = if old >= 0.5 { 1.0 } else { 0.0 };
+                    let new = (old.clamp(0.0, 1.0) * n).round() / n;
                     levels[i] = new;
                     let e = old - new;
                     if x + 1 < w {
@@ -240,5 +250,17 @@ mod tests {
         assert!(lit.iter().all(|&(x, y)| x >= cw / 2 && y >= ch * 3 / 4), "{lit:?}");
         assert!(coverage(Mode::Braille.code(0xff), cw, ch).unwrap().contains(&0), "dots keep gaps");
         assert_eq!(coverage(u16::from(b'#'), cw, ch), None);
+    }
+
+    #[test]
+    fn quantize_snaps_to_steps_and_keeps_the_mean() {
+        for kind in [Dither::Bayer, Dither::Diffuse] {
+            let mut v = vec![0.3f32; 64 * 64];
+            quantize(&mut v, 64, 64, kind, 5);
+            assert!(v.iter().all(|l| [0.0, 0.25, 0.5, 0.75, 1.0].contains(l)), "{kind:?}");
+            let mean = v.iter().sum::<f32>() / v.len() as f32;
+            assert!((mean - 0.3).abs() < 0.02, "{kind:?} mean {mean}");
+            assert!(v.contains(&0.25) && v.contains(&0.5), "{kind:?} mixes the two nearest steps");
+        }
     }
 }

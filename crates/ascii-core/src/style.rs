@@ -98,6 +98,14 @@ impl Ink {
         ((level - self.threshold) / span).max(0.0).powf(self.gamma.max(0.05))
     }
 
+    /// The level whose `tone` is `t`: undoes threshold and gamma. 0 stays 0 (empty).
+    pub fn untone(&self, t: f32) -> f32 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        self.threshold + (1.0 - self.threshold) * t.min(1.0).powf(1.0 / self.gamma.max(0.05))
+    }
+
     /// The glyph and color for `cell`. `seed` and `t` drive the shimmer.
     pub fn ink(&self, cell: &Cell, seed: u32, t: f32) -> (u8, Rgb) {
         let mut level = self.tone(cell.level);

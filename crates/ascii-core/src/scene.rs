@@ -8,7 +8,10 @@ use crate::field::{Field, Pointer};
 use crate::frame::RgbaFrame;
 use crate::grid::{Cell, Grid, GridSize, Rgb};
 use crate::particles::{ParticleKind, ParticleSpec, Particles};
-use crate::render::{Dither, Mode, bayer, dither};
+use crate::render::{Dither, Mode, dither, quantize};
+
+/// Tones in dithered ASCII: space plus four glyphs. Fewer steps make a bolder pattern.
+const ASCII_DITHER_STEPS: u32 = 5;
 use crate::style::Ink;
 
 pub enum Source {
@@ -234,17 +237,21 @@ impl Scene {
         let white = Rgb(255, 255, 255);
         let t = self.clock;
         let cols = self.size.cols;
-        // Ordered dither for ASCII: shift each level by up to half a ramp step, so
-        // gradients break into a pattern of neighbouring glyphs instead of bands.
-        let step = 1.0 / (self.ink.ramp.glyphs().len().max(2) - 1) as f32;
+        // Dithered ASCII uses only ASCII_DITHER_STEPS tones (space plus a few glyphs from
+        // across the ramp), so gradients become a visible pattern of those glyphs, the way
+        // blocks and braille show a pattern of dots.
         let dithered = self.ink.render.dither != Dither::None;
+        if dithered {
+            self.fine.resize(self.size.len(), 0.0);
+            for (i, (f, cell)) in self.fine.iter_mut().zip(self.base.cells()).enumerate() {
+                *f = self.ink.tone((cell.level + self.field.glow(i) * 0.45).min(1.0));
+            }
+            let rows = self.size.rows as usize;
+            quantize(&mut self.fine, cols as usize, rows, self.ink.render.dither, ASCII_DITHER_STEPS);
+        }
         for (i, cell) in self.base.cells().iter().enumerate() {
             let glow = self.field.glow(i);
-            let mut level = (cell.level + glow * 0.45).min(1.0);
-            if dithered && level > 0.0 {
-                let (col, row) = (i as u32 % cols, i as u32 / cols);
-                level = (level + (bayer(col, row) - 0.5) * step).clamp(0.0, 1.0);
-            }
+            let level = if dithered { self.ink.untone(self.fine[i]) } else { (cell.level + glow * 0.45).min(1.0) };
             let lit = Cell { level, color: cell.color };
             let (mut ch, mut color) = self.ink.ink(&lit, i as u32, t);
             let mut level = if ch == b' ' { 0.0 } else { lit.level };
