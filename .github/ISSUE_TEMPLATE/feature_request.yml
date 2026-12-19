@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an idea for ascii-wall or the mod API.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to make or do?
+      description: The wallpaper or mod you have in mind, and what stops you now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. A sketch, a reference image or a code example helps.

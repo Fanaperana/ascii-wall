@@ -1,0 +1,32 @@
+name: Mod showcase
+description: Share a wallpaper mod you made.
+labels: [mod]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Mod name
+    validations:
+      required: true
+  - type: textarea
+    id: preview
+    attributes:
+      label: Preview
+      description: Attach a GIF made with `ascii-wall YOURMOD --render demo.gif --size 1280x720 --seconds 6 --click 640,250`.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code
+      description: Paste the mod, or link to it.
+      render: lua
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: Rights
+      options:
+        - label: This is my own work, and I agree to share it under the MIT license.
+          required: true

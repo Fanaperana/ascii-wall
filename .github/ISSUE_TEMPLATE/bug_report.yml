@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work or looks wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command or source
+      placeholder: ascii-wall nightcity --style snow
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      placeholder: Windows 11 24H2 (26100)
+    validations:
+      required: true
+  - type: input
+    id: screen
+    attributes:
+      label: Screen size and scale
+      placeholder: 2560x1600 at 150%
+  - type: textarea
+    id: render
+    attributes:
+      label: Render or screenshot
+      description: If it is a visual bug, attach a `--render out.png` or `--render out.gif`.

@@ -1,51 +1,178 @@
-# ascii-wall
+<h1 align="center">ascii-wall</h1>
 
-A live ASCII-art wallpaper for Windows 11, built on [Rune](https://github.com/anomalyco/rune).
-It sits behind your desktop icons, turns a photo, GIF or video into colored characters,
-and reacts to your mouse: characters bend away from the cursor and a click sends a ripple.
+<p align="center">
+  <b>A live ASCII-art wallpaper for Windows that reacts to your mouse.<br>
+  Photos, GIFs and videos become moving characters. Lua and JavaScript mods make it yours.</b>
+</p>
 
-![gold.js mod: plasma in gold ink with sparkles and a cursor dent](docs/gold.png)
+<p align="center">
+  <a href="https://github.com/Fanaperana/ascii-wall/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Fanaperana/ascii-wall/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white">
+  <img alt="Rust 2024" src="https://img.shields.io/badge/rust-2024-B7410E?logo=rust&logoColor=white">
+  <a href="https://github.com/anomalyco/rune"><img alt="Built with Rune" src="https://img.shields.io/badge/built%20with-Rune-7c3aed"></a>
+  <a href="mods/README.md"><img alt="Mods in Lua or JavaScript" src="https://img.shields.io/badge/mods-Lua%20%7C%20JavaScript-2C2D72?logo=lua&logoColor=white"></a>
+  <img alt="About 2% CPU" src="https://img.shields.io/badge/CPU-~2%25%20while%20animating-2ea44f">
+  <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-ff69b4.svg"></a>
+</p>
 
-## Run
+<p align="center">
+  <img src="docs/nightcity.gif" alt="nightcity mod: a city skyline on a lake under the moon. The view shifts with the mouse, and a click launches a firework." width="100%">
+  <br><sub><code>nightcity.lua</code>: the view shifts with your mouse, windows go on and off, and a click launches a firework.</sub>
+</p>
+
+## Features
+
+- **Lives behind your desktop icons.** Your icons, shortcuts and right-click menu keep working.
+- **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII.
+- **Reacts to you.** Characters bend away from the cursor, and a click sends a ripple.
+- **Ink styles:** `classic`, `snow`, `gold`, `river` and `sea`. Add particles: `snow`, `sparkle` or `dust`.
+- **Mods in Lua or JavaScript.** One file is one wallpaper. Save the file and the wallpaper reloads in less than a second.
+- **Light on your PC.** It runs in Windows efficiency mode and stops drawing when a window covers the desktop. It also slows down when your apps need the CPU.
+
+## Gallery
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/moonpeak.gif" alt="moonpeak mod: snowy peaks under a large moon, mist and falling snow"><br><sub><code>moonpeak.js</code>: snowy peaks, a moon behind the summit, mist, and snow that moves away from the cursor. A click sends a shooting star.</sub></td>
+    <td width="50%"><img src="docs/gold.png" alt="gold mod: a plasma effect in gold ink with sparkles"><br><sub><code>gold.js</code>: plasma in gold ink with sparkles. A click throws out a ring of sparks.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/orbits.png" alt="orbits mod: colored rings orbit the screen center"><br><sub><code>orbits.lua</code>: a custom shape. Rings follow the mouse, and a click drops a planet.</sub></td>
+    <td width="50%"><img src="docs/nightcity.png" alt="nightcity mod as a still image"><br><sub><code>nightcity.lua</code> as a still image, at 1920x1080.</sub></td>
+  </tr>
+</table>
+
+## Quick start
+
+You need Windows 10 or 11, [Rust](https://rustup.rs) (stable), and the MSVC build tools.
+The first build compiles Rune and takes about 15 minutes.
 
 ```powershell
-cargo run --release -p ascii-wall -- plasma
-cargo run --release -p ascii-wall -- C:\path\to\photo.jpg --style snow --particles snow
-cargo run --release -p ascii-wall -- orbits
+git clone https://github.com/Fanaperana/ascii-wall
+cd ascii-wall
+cargo run --release -p ascii-wall -- nightcity
 ```
 
-The tray icon lets you pick a mod, an effect or a file, pause, and quit.
+More things to try:
 
-Styles: `classic`, `snow`, `gold`, `river`, `sea`. Particles: `snow`, `sparkle`, `dust`.
+```powershell
+cargo run --release -p ascii-wall -- moonpeak
+cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --style snow --particles snow
+cargo run --release -p ascii-wall -- C:\Videos\waves.mp4 --style sea
+cargo run --release -p ascii-wall -- plasma
+```
 
-## Mods (Lua or JavaScript)
+Use the tray icon to choose a mod, an effect or a file, to pause, or to quit.
+The next start shows the last source you used.
 
-A mod is one `.lua` or `.js` file in `%APPDATA%\ascii-wall\mods`. Save it and the wallpaper
-reloads it within a second. Both languages get the same API:
+## Make your own wallpaper
+
+A mod is one `.lua` or `.js` file in `%APPDATA%\ascii-wall\mods`. Open it from the tray
+(**Mods → Open mods folder**). Edit and save it, and the wallpaper reloads in less than a
+second. If your mod has an error, the error shows in red on the bottom row, and the last
+good version keeps running.
+
+Both languages have the same hooks and the same `wall` API:
 
 ```lua
-function setup(e) return { source = "flow", style = "gold", particles = "sparkle" } end
-function frame(e) wall.circle(e.cols / 2, e.rows / 2, 8, { color = "#ffd27a", fill = false }) end
-function click(e) wall.burst(e.x, e.y, 30) end
+-- ripples.lua: a dark sea of dots, with rings where you click
+local rings = {}
+
+function setup(e)
+  return { source = "none", style = "sea", particles = "dust" }
+end
+
+function frame(e)
+  local tops, bottoms = {}, {}
+  for c = 0, e.cols - 1 do
+    tops[c + 1] = e.rows * 0.6 + math.sin(c * 0.08 + e.t) * 2
+    bottoms[c + 1] = e.rows - 1
+  end
+  wall.columns(0, tops, bottoms, { level = 0.3, color = "#3a6a8a" })
+  for _, r in ipairs(rings) do
+    wall.circle(r.x, r.y, (e.t - r.t) * 20, { level = 0.8, fill = false })
+  end
+end
+
+function click(e) rings[#rings + 1] = { x = e.x, y = e.y, t = e.t } end
 ```
 
 ```js
+// pulse.js: a glowing ring that follows the mouse
 const wall = require("./wall");
+
 module.exports = {
   setup: () => ({ source: "flow", style: "gold", particles: "sparkle" }),
-  frame: (e) => wall.circle(e.cols / 2, e.rows / 2, 8, { color: "#ffd27a", fill: false }),
+  frame(e) {
+    if (!e.mouse) return;
+    const r = 6 + Math.sin(e.t * 3) * 2;
+    wall.circle(e.mouse.x, e.mouse.y, r, { level: 0.9, color: "#ffd27a", fill: false });
+  },
   click: (e) => wall.burst(e.x, e.y, 30),
 };
 ```
 
-See [mods/README.md](mods/README.md) for every hook and drawing call.
+| Hook | Called |
+|---|---|
+| `setup(e)` | at start and after each reload. Return the source, style, particles and fps. |
+| `frame(e)` | every frame, with `t`, `dt`, `cols`, `rows` and `mouse`. |
+| `move(e)` | when the mouse moves over the desktop. |
+| `click(e)` | when you click the desktop. |
 
-![orbits example mod](docs/orbits.png)
+Drawing calls: `circle`, `line`, `rect`, `text`, `columns`, `shade`, `push`, `ripple`,
+`burst` and `noise`. The [mod guide](mods/README.md) describes each one.
 
-Mods run in a sandbox: no files, no network, and a time limit for each call.
+Record a GIF of your mod and share it in a [Mod showcase](https://github.com/Fanaperana/ascii-wall/issues/new?template=mod_showcase.yml) issue:
+
+```powershell
+cargo run --release -p ascii-wall -- YOURMOD --render demo.gif --size 1280x720 --seconds 6 --click 640,250
+```
+
+Mods run in a sandbox. They cannot read or write files, use the network or start
+programs, and each call has a time limit.
 
 ## Light on your PC
 
-The wallpaper runs in Windows efficiency mode at idle priority. It stops drawing when a
-window covers the desktop, and it lowers its frame rate when the system is busy.
-Measured at 2560x1600: about 2% of a 16-thread CPU while it animates.
+| Measured at 2560x1600 on a 16-thread CPU | CPU |
+|---|---|
+| Animating, PC quiet | 0.34–0.36 cores (about 2% of the machine) |
+| Animating, every core busy with other work | 0.08–0.13 cores |
+| A window covers the desktop | about 0 |
+| A still picture, mouse not moving | about 0 |
+
+The process runs in Windows efficiency mode (EcoQoS) at idle priority, so your apps
+always come first. The frame pacer drops the frame rate as soon as the system gets busy,
+and it recovers slowly.
+
+## How it works
+
+```mermaid
+flowchart LR
+  src["Picture, GIF, MP4<br>or effect"] --> core
+  mod["Lua / JS mod"] -- "wall.* commands" --> core
+  mouse["Mouse hook"] --> core
+  core["ascii-core<br>glyph grid, ink, particles,<br>overlay, pointer physics"] --> raster["Glyph raster<br>(engine thread)"]
+  raster --> rune["Rune window<br>behind the icons"]
+```
+
+- [`crates/ascii-core`](crates/ascii-core) holds all the logic, with no UI and no OS calls.
+- [`crates/ascii-script`](crates/ascii-script) runs mods: Lua 5.4 through mlua, and JavaScript through Rune's PsychoScript.
+- [`crates/ascii-wall`](crates/ascii-wall) is the Windows app. It parents a Rune window between the desktop icons and the wallpaper, reads the mouse with a low-level hook, and draws on a background thread.
+
+## Contributing
+
+Mods, bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+and the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, such as a
+sandbox escape, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE). The bundled mods use the same license.
+
+## Credits
+
+- [Rune](https://github.com/anomalyco/rune) for the window, the tray, the video decoding and the PsychoScript JavaScript engine.
+- [mlua](https://github.com/mlua-rs/mlua) and [Lua](https://www.lua.org) for Lua mods.
+- [fontdue](https://github.com/mooman219/fontdue) for glyph rasterization, and [image](https://github.com/image-rs/image) for image decoding.
+- Inspired by the ASCII video art that people share on social media.
