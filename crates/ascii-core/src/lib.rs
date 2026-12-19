@@ -11,6 +11,7 @@ pub mod grid;
 pub mod pacing;
 pub mod particles;
 pub mod raster;
+pub mod render;
 pub mod scene;
 pub mod style;
 
@@ -23,5 +24,6 @@ pub use grid::{Cell, Grid, GridSize, Rgb};
 pub use pacing::Pacer;
 pub use particles::{ParticleKind, ParticleSpec, Particles};
 pub use raster::{Atlas, Canvas, FontError, draw_into};
+pub use render::{Dither, Mode, Render};
 pub use scene::{Glyph, Scene, Source};
 pub use style::{Ink, Tint};

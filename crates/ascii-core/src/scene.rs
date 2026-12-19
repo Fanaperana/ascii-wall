@@ -8,6 +8,7 @@ use crate::field::{Field, Pointer};
 use crate::frame::RgbaFrame;
 use crate::grid::{Cell, Grid, GridSize, Rgb};
 use crate::particles::{ParticleKind, ParticleSpec, Particles};
+use crate::render::{Dither, Mode, bayer, dither};
 use crate::style::Ink;
 
 pub enum Source {
@@ -22,7 +23,8 @@ pub enum Source {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Glyph {
-    pub ch: u8,
+    /// An ASCII byte, or a block/braille code (see `render`).
+    pub ch: u16,
     pub color: Rgb,
     /// Offset from the cell's home, in cells.
     pub dx: f32,
@@ -41,8 +43,12 @@ const CLICK_SPARKS: usize = 28;
 pub struct Scene {
     size: GridSize,
     aspect: f32,
+    /// Sub-pixel mode, fixed for the scene's life: `base` is `size` times `mode.sub()`.
+    mode: Mode,
     body: Body,
     base: Grid,
+    /// Sub-pixel levels for dithering (blocks and braille only).
+    fine: Vec<f32>,
     field: Field,
     ink: Ink,
     particles: Option<Particles>,
@@ -59,29 +65,33 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(source: Source, size: GridSize, aspect: f32, ink: Ink) -> Self {
-        let mut base = Grid::new(size);
+        let mode = ink.render.mode;
+        let (res, sub_aspect) = fine_res(size, aspect, mode);
+        let mut base = Grid::new(res);
         let body = match source {
             Source::Empty => Body::Static,
-            Source::Effect(kind) => Body::Effect(Effect::new(kind, size)),
+            Source::Effect(kind) => Body::Effect(Effect::new(kind, res)),
             Source::Still(frame) => {
-                base = stretched(&frame, size, aspect);
+                base = stretched(&frame, res, sub_aspect);
                 Body::Static
             }
             Source::Clip(frames) => Body::Clip {
-                frames: frames.iter().map(|(f, d)| (stretched(f, size, aspect), d.max(0.001))).collect(),
+                frames: frames.iter().map(|(f, d)| (stretched(f, res, sub_aspect), d.max(0.001))).collect(),
                 shown: None,
             },
         };
         Self {
             size,
             aspect,
+            mode,
             body,
+            fine: if mode == Mode::Ascii { Vec::new() } else { vec![0.0; res.len()] },
             base,
             field: Field::new(size, aspect),
             ink,
             particles: None,
             sparks: Particles::new(ParticleSpec::new(ParticleKind::Spark), size),
-            overlay: Overlay::new(size),
+            overlay: Overlay::with_sub(size, mode.sub()),
             overlay_drawn: false,
             pointer: None,
             reactions: true,
@@ -102,9 +112,16 @@ impl Scene {
         self.clock
     }
 
+    /// Changes the ink. The sub-pixel mode stays the one the scene was built with, because
+    /// the source was sampled at that resolution; dithering does change.
     pub fn set_ink(&mut self, ink: Ink) {
         self.ink = ink;
+        self.ink.render.mode = self.mode;
         self.dirty = true;
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
     }
 
     pub fn set_particles(&mut self, spec: Option<ParticleSpec>) {
@@ -134,7 +151,8 @@ impl Scene {
     /// Adds a clip frame. Ignored when the scene is not a clip.
     pub fn push_frame(&mut self, frame: &RgbaFrame, duration: f32) {
         if let Body::Clip { frames, .. } = &mut self.body {
-            frames.push((stretched(frame, self.size, self.aspect), duration.max(0.001)));
+            let (res, sub_aspect) = fine_res(self.size, self.aspect, self.mode);
+            frames.push((stretched(frame, res, sub_aspect), duration.max(0.001)));
         }
     }
 
@@ -205,12 +223,29 @@ impl Scene {
     }
 
     fn compose(&mut self) {
+        match self.mode {
+            Mode::Ascii => self.compose_ascii(),
+            _ => self.compose_fine(),
+        }
+        self.compose_particles();
+    }
+
+    fn compose_ascii(&mut self) {
         let white = Rgb(255, 255, 255);
         let t = self.clock;
-        let size = self.size;
+        let cols = self.size.cols;
+        // Ordered dither for ASCII: shift each level by up to half a ramp step, so
+        // gradients break into a pattern of neighbouring glyphs instead of bands.
+        let step = 1.0 / (self.ink.ramp.glyphs().len().max(2) - 1) as f32;
+        let dithered = self.ink.render.dither != Dither::None;
         for (i, cell) in self.base.cells().iter().enumerate() {
             let glow = self.field.glow(i);
-            let lit = Cell { level: (cell.level + glow * 0.45).min(1.0), color: cell.color };
+            let mut level = (cell.level + glow * 0.45).min(1.0);
+            if dithered && level > 0.0 {
+                let (col, row) = (i as u32 % cols, i as u32 / cols);
+                level = (level + (bayer(col, row) - 0.5) * step).clamp(0.0, 1.0);
+            }
+            let lit = Cell { level, color: cell.color };
             let (mut ch, mut color) = self.ink.ink(&lit, i as u32, t);
             let mut level = if ch == b' ' { 0.0 } else { lit.level };
             let mark = self.overlay.get(i);
@@ -226,14 +261,81 @@ impl Scene {
                 }
             }
             let [dx, dy] = self.field.offset(i);
-            self.out[i] = Glyph { ch, color: color.lerp(white, glow * 0.55), dx, dy };
+            self.out[i] = Glyph { ch: u16::from(ch), color: color.lerp(white, glow * 0.55), dx, dy };
             self.levels[i] = level;
         }
+    }
+
+    /// Blocks and braille: tone every sub-pixel, dither the whole field, then pack each
+    /// cell's on/off pattern into one glyph. Script text and particles stay characters.
+    fn compose_fine(&mut self) {
+        let white = Rgb(255, 255, 255);
+        let (sx, sy) = self.mode.sub();
+        let (cols, rows) = (self.size.cols, self.size.rows);
+        let fw = (cols * sx) as usize;
+        let cells = self.base.cells();
+        for (j, f) in self.fine.iter_mut().enumerate() {
+            let (fx, fy) = (j % fw, j / fw);
+            let i = (fy as u32 / sy * cols + fx as u32 / sx) as usize;
+            let base = self.ink.tone((cells[j].level + self.field.glow(i) * 0.45).min(1.0));
+            let mark = self.overlay.shape(j);
+            *f = if mark.level > 0.0 { base.max(self.ink.tone(mark.level)) } else { base };
+        }
+        dither(&mut self.fine, fw, (rows * sy) as usize, self.ink.render.dither);
+        for row in 0..rows {
+            for col in 0..cols {
+                let i = (row * cols + col) as usize;
+                let (mut mask, mut on) = (0u8, 0u32);
+                let (mut r, mut g, mut b, mut sum) = (0f32, 0f32, 0f32, 0f32);
+                // The brightest script shape in this cell, if it beats the source there.
+                let mut shape: Option<(f32, Rgb)> = None;
+                for y in 0..sy {
+                    for x in 0..sx {
+                        let j = ((row * sy + y) * cols * sx + col * sx + x) as usize;
+                        let c = cells[j];
+                        // Color: the source average weighted by brightness, on dots or not.
+                        r += f32::from(c.color.0) * c.level;
+                        g += f32::from(c.color.1) * c.level;
+                        b += f32::from(c.color.2) * c.level;
+                        sum += c.level;
+                        if self.fine[j] > 0.5 {
+                            mask |= 1 << (y * sx + x);
+                            on += 1;
+                        }
+                        let m = self.overlay.shape(j);
+                        if m.level > 0.0 && m.level >= c.level && shape.is_none_or(|(l, _)| m.level > l) {
+                            shape = Some((m.level, m.color.unwrap_or(white)));
+                        }
+                    }
+                }
+                let density = on as f32 / (sx * sy) as f32;
+                let src = if sum > 0.0 { Rgb((r / sum) as u8, (g / sum) as u8, (b / sum) as u8) } else { white };
+                let glow = self.field.glow(i);
+                let text = self.overlay.text(i);
+                let (ch, color, level) = if text.ch != 0 {
+                    (u16::from(text.ch), text.color.unwrap_or(white), 1.0)
+                } else if mask == 0 {
+                    (u16::from(b' '), Rgb::default(), 0.0)
+                } else if let Some((l, c)) = shape {
+                    (self.mode.code(mask), c.scale(0.55 + 0.45 * l), l)
+                } else {
+                    let tone = self.ink.tone(sum / (sx * sy) as f32).max(density * 0.5);
+                    (self.mode.code(mask), self.ink.color(src, tone), density)
+                };
+                let [dx, dy] = self.field.offset(i);
+                self.out[i] = Glyph { ch, color: color.lerp(white, glow * 0.55), dx, dy };
+                self.levels[i] = level;
+            }
+        }
+    }
+
+    fn compose_particles(&mut self) {
+        let size = self.size;
         let (out, levels) = (&mut self.out, &mut self.levels);
         let mut dot = |d: crate::particles::Dot| {
             let i = (d.row * size.cols + d.col) as usize;
             if d.level >= levels[i] {
-                out[i].ch = d.ch;
+                out[i].ch = u16::from(d.ch);
                 out[i].color = d.color;
                 levels[i] = d.level;
             }
@@ -243,6 +345,13 @@ impl Scene {
         }
         self.sparks.dots(size, &mut dot);
     }
+}
+
+/// The source grid for `mode`: `size` times the sub-pixels per cell, and the aspect of
+/// one sub-pixel (height / width).
+fn fine_res(size: GridSize, aspect: f32, mode: Mode) -> (GridSize, f32) {
+    let (sx, sy) = mode.sub();
+    (GridSize { cols: size.cols * sx, rows: size.rows * sy }, aspect * sx as f32 / sy as f32)
 }
 
 fn stretched(frame: &RgbaFrame, size: GridSize, aspect: f32) -> Grid {
@@ -298,11 +407,11 @@ mod tests {
         let frames = vec![(solid([0, 0, 0, 255]), 0.5), (solid([255, 255, 255, 255]), 0.5)];
         let mut s = Scene::new(Source::Clip(frames), SIZE, 2.0, plain());
         s.step(0.1);
-        assert_eq!(s.glyphs()[0].ch, b' ');
+        assert_eq!(s.glyphs()[0].ch, u16::from(b' '));
         s.step(0.5);
-        assert_eq!(s.glyphs()[0].ch, b'@');
+        assert_eq!(s.glyphs()[0].ch, u16::from(b'@'));
         s.step(0.5);
-        assert_eq!(s.glyphs()[0].ch, b' ', "loops back");
+        assert_eq!(s.glyphs()[0].ch, u16::from(b' '), "loops back");
     }
 
     #[test]
@@ -311,7 +420,7 @@ mod tests {
         s.step(0.1);
         s.push_frame(&solid([255, 255, 255, 255]), 1.0 / 24.0);
         assert!(s.step(0.1));
-        assert_eq!(s.glyphs()[0].ch, b'@');
+        assert_eq!(s.glyphs()[0].ch, u16::from(b'@'));
         assert_eq!(s.frame_count(), 1);
     }
 
@@ -320,10 +429,10 @@ mod tests {
         let mut s = Scene::new(Source::Empty, SIZE, 2.0, plain());
         s.apply(&[Cmd::Text { x: 0.0, y: 0.0, text: "hi".into(), color: Some(Rgb(1, 2, 3)) }]);
         assert!(s.step(0.1));
-        assert_eq!((s.glyphs()[0].ch, s.glyphs()[0].color), (b'h', Rgb(1, 2, 3)));
+        assert_eq!((s.glyphs()[0].ch, s.glyphs()[0].color), (u16::from(b'h'), Rgb(1, 2, 3)));
         s.clear_overlay();
         assert!(s.step(0.1), "one more frame erases it");
-        assert_eq!(s.glyphs()[0].ch, b' ');
+        assert_eq!(s.glyphs()[0].ch, u16::from(b' '));
         assert!(!s.step(0.1), "then it rests");
     }
 
@@ -337,16 +446,58 @@ mod tests {
         assert!(!s.step(0.1));
     }
 
+    fn mode(m: Mode, d: Dither) -> Ink {
+        Ink { render: crate::render::Render { mode: m, dither: d }, ..plain() }
+    }
+
+    #[test]
+    fn braille_packs_a_lit_frame_into_full_cells() {
+        let mut s =
+            Scene::new(Source::Still(solid([255, 255, 255, 255])), SIZE, 2.0, mode(Mode::Braille, Dither::None));
+        s.step(0.1);
+        assert!(s.glyphs().iter().all(|g| g.ch == Mode::Braille.code(0xff)));
+    }
+
+    #[test]
+    fn blocks_dither_a_mid_tone_into_partial_cells() {
+        let mut s =
+            Scene::new(Source::Still(solid([128, 128, 128, 255])), SIZE, 2.0, mode(Mode::Blocks, Dither::Bayer));
+        s.step(0.1);
+        let on: u32 = s.glyphs().iter().map(|g| u32::from(g.ch - crate::render::BLOCK_BASE).count_ones()).sum();
+        let frac = on as f32 / (SIZE.len() * 4) as f32;
+        assert!((0.35..0.65).contains(&frac), "about half the sub-pixels on: {frac}");
+    }
+
+    #[test]
+    fn script_shapes_draw_at_sub_pixel_resolution_and_text_stays_a_character() {
+        let mut s = Scene::new(Source::Empty, SIZE, 2.0, mode(Mode::Braille, Dither::None));
+        // A one-row band that starts half way down row 2: only the lower dots are on.
+        s.apply(&[
+            Cmd::Columns { x: 3.0, tops: vec![2.5], bottoms: vec![2.0], level: 1.0, color: Some(Rgb(9, 9, 9)) },
+            Cmd::Text { x: 0.0, y: 0.0, text: "A".into(), color: None },
+        ]);
+        s.step(0.1);
+        assert_eq!(s.glyphs()[2 * SIZE.cols as usize + 3].ch, Mode::Braille.code(0b1111_0000));
+        assert_eq!(s.glyphs()[0].ch, u16::from(b'A'));
+    }
+
+    #[test]
+    fn set_ink_keeps_the_mode_the_scene_was_built_with() {
+        let mut s = Scene::new(Source::Empty, SIZE, 2.0, mode(Mode::Blocks, Dither::Bayer));
+        s.set_ink(mode(Mode::Braille, Dither::Diffuse));
+        assert_eq!(s.mode(), Mode::Blocks);
+    }
+
     #[test]
     fn click_bursts_sparks_that_fade() {
         let mut s = Scene::new(Source::Empty, SIZE, 2.0, plain());
         s.step(0.1);
         s.click(Pointer { col: 10.0, row: 5.0 });
         s.step(1.0 / 30.0);
-        assert!(s.glyphs().iter().any(|g| g.ch != b' '));
+        assert!(s.glyphs().iter().any(|g| g.ch != u16::from(b' ')));
         for _ in 0..60 {
             s.step(1.0 / 30.0);
         }
-        assert!(s.glyphs().iter().all(|g| g.ch == b' '));
+        assert!(s.glyphs().iter().all(|g| g.ch == u16::from(b' ')));
     }
 }

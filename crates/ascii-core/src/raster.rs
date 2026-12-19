@@ -1,6 +1,7 @@
 //! Draws glyphs into an RGBA8 buffer from a pre-rasterized ASCII atlas.
 
 use crate::grid::GridSize;
+use crate::render::{BLOCK_BASE, BRAILLE_BASE, coverage as drawn};
 use crate::scene::Glyph;
 
 #[derive(Debug, thiserror::Error)]
@@ -9,16 +10,27 @@ pub enum FontError {
     Parse(&'static str),
 }
 
-/// Coverage bitmaps for printable ASCII, all in one fixed cell size (pixels).
+/// Coverage bitmaps in one fixed cell size (pixels): printable ASCII from the font, then
+/// the 16 block and 256 braille glyphs, drawn as shapes (a font may lack them).
 pub struct Atlas {
     cell_w: u32,
     cell_h: u32,
-    /// 95 glyphs (0x20..0x7f), each `cell_w * cell_h` coverage bytes.
+    /// Glyph slots, each `cell_w * cell_h` coverage bytes: ASCII 0x20..0x7f, blocks, braille.
     coverage: Vec<u8>,
 }
 
 const FIRST: u8 = 0x20;
 const COUNT: usize = 95;
+const BLOCKS: usize = 16;
+const BRAILLE: usize = 256;
+
+/// Appends the drawn block and braille glyphs after the ASCII slots.
+fn append_drawn(coverage: &mut Vec<u8>, cw: u32, ch: u32) {
+    let codes = (0..BLOCKS as u16).map(|m| BLOCK_BASE + m).chain((0..BRAILLE as u16).map(|m| BRAILLE_BASE + m));
+    for code in codes {
+        coverage.extend(drawn(code, cw, ch).unwrap_or_else(|| vec![0; (cw * ch) as usize]));
+    }
+}
 
 impl Atlas {
     /// Rasterizes a monospace font at `px` pixels per em.
@@ -43,6 +55,7 @@ impl Atlas {
                 }
             }
         }
+        append_drawn(&mut coverage, cell_w, cell_h);
         Ok(Self { cell_w, cell_h, coverage })
     }
 
@@ -51,6 +64,7 @@ impl Atlas {
         let n = (cell_w * cell_h) as usize;
         let mut coverage = vec![255u8; COUNT * n];
         coverage[..n].fill(0);
+        append_drawn(&mut coverage, cell_w, cell_h);
         Self { cell_w, cell_h, coverage }
     }
 
@@ -68,11 +82,17 @@ impl Atlas {
         GridSize { cols: width.div_ceil(self.cell_w), rows: height.div_ceil(self.cell_h) }
     }
 
-    fn glyph(&self, ch: u8) -> Option<&[u8]> {
-        let i = ch.checked_sub(FIRST)? as usize;
-        if i >= COUNT {
-            return None;
-        }
+    fn glyph(&self, code: u16) -> Option<&[u8]> {
+        let i = match code {
+            c if (BLOCK_BASE..BLOCK_BASE + BLOCKS as u16).contains(&c) => COUNT + usize::from(c - BLOCK_BASE),
+            c if (BRAILLE_BASE..BRAILLE_BASE + BRAILLE as u16).contains(&c) => {
+                COUNT + BLOCKS + usize::from(c - BRAILLE_BASE)
+            }
+            c => match u8::try_from(c).ok()?.checked_sub(FIRST)? as usize {
+                i if i < COUNT => i,
+                _ => return None,
+            },
+        };
         let n = (self.cell_w * self.cell_h) as usize;
         Some(&self.coverage[i * n..][..n])
     }
@@ -110,7 +130,7 @@ pub fn draw_into(rgba: &mut Vec<u8>, width: u32, height: u32, atlas: &Atlas, siz
     for row in 0..size.rows {
         for col in 0..size.cols {
             let Some(g) = glyphs.get((row * size.cols + col) as usize) else { continue };
-            if g.ch == b' ' {
+            if g.ch == u16::from(b' ') {
                 continue;
             }
             let Some(cov) = atlas.glyph(g.ch) else { continue };
@@ -153,8 +173,10 @@ mod tests {
         let size = atlas.grid_for(4, 3);
         assert_eq!(size, GridSize { cols: 2, rows: 1 });
         let mut c = Canvas::new(4, 3);
-        let glyphs =
-            [Glyph { ch: b'#', color: Rgb(255, 0, 0), dx: 0.0, dy: 0.0 }, Glyph { ch: b' ', ..Default::default() }];
+        let glyphs = [
+            Glyph { ch: u16::from(b'#'), color: Rgb(255, 0, 0), dx: 0.0, dy: 0.0 },
+            Glyph { ch: 32, ..Default::default() },
+        ];
         c.draw(&atlas, size, &glyphs);
         assert_eq!(&c.rgba[0..4], &[255, 0, 0, 255]);
         assert_eq!(&c.rgba[8..12], &[0, 0, 0, 0], "space cell stays empty");
@@ -165,7 +187,7 @@ mod tests {
         let atlas = Atlas::solid(2, 2);
         let size = GridSize { cols: 1, rows: 1 };
         let mut c = Canvas::new(2, 2);
-        c.draw(&atlas, size, &[Glyph { ch: b'#', color: Rgb(0, 255, 0), dx: 0.5, dy: 0.0 }]);
+        c.draw(&atlas, size, &[Glyph { ch: u16::from(b'#'), color: Rgb(0, 255, 0), dx: 0.5, dy: 0.0 }]);
         assert_eq!(&c.rgba[0..4], &[0, 0, 0, 0], "left pixel empty after a half-cell shift");
         assert_eq!(&c.rgba[4..8], &[0, 255, 0, 255]);
     }
@@ -179,7 +201,10 @@ mod tests {
         c.draw(
             &atlas,
             size,
-            &[Glyph { ch: b'#', color: Rgb(9, 9, 9), dx: 0.0, dy: 0.5 }, Glyph { ch: b' ', ..Default::default() }],
+            &[
+                Glyph { ch: u16::from(b'#'), color: Rgb(9, 9, 9), dx: 0.0, dy: 0.5 },
+                Glyph { ch: 32, ..Default::default() },
+            ],
         );
         let rows: Vec<u8> = c.rgba.chunks(4).map(|p| p[0]).collect();
         assert_eq!(rows, vec![0, 9, 9, 0]);
@@ -191,7 +216,11 @@ mod tests {
         let atlas = Atlas::from_font(&bytes, 16.0).unwrap();
         let (w, h) = atlas.cell();
         assert!(w >= 7 && h >= 14, "cell {w}x{h}");
-        assert!(atlas.glyph(b'@').unwrap().iter().any(|&a| a > 128));
-        assert!(atlas.glyph(b' ').unwrap().iter().all(|&a| a == 0));
+        assert!(atlas.glyph(u16::from(b'@')).unwrap().iter().any(|&a| a > 128));
+        assert!(atlas.glyph(32).unwrap().iter().all(|&a| a == 0));
+        let full = atlas.glyph(BLOCK_BASE + 15).unwrap();
+        assert!(full.iter().all(|&a| a == 255), "full block covers the cell");
+        assert!(atlas.glyph(BRAILLE_BASE + 255).unwrap().iter().any(|&a| a > 128));
+        assert_eq!(atlas.glyph(0x7f), None);
     }
 }

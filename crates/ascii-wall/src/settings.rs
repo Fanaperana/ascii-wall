@@ -2,7 +2,7 @@
 
 use crate::sources::Input;
 use anyhow::{Context, Result, bail};
-use ascii_core::{EffectKind, Ink, ParticleKind, ParticleSpec, Ramp, Tint};
+use ascii_core::{Dither, EffectKind, Ink, Mode, ParticleKind, ParticleSpec, Ramp, Render, Tint};
 use std::path::PathBuf;
 
 pub struct Settings {
@@ -11,6 +11,8 @@ pub struct Settings {
     pub fps: u32,
     /// Style for images, video and effects. A mod sets its own.
     pub ink: Ink,
+    /// Render mode and dither from the flags; wins over styles and mods.
+    pub look: Option<Render>,
     pub particles: Option<ParticleSpec>,
     pub windowed: bool,
     /// Headless: write this PNG (last frame) or GIF (animated demo) and exit, with no window.
@@ -31,9 +33,22 @@ usage: ascii-wall [SOURCE] [options]
   --fps N           frames per second, 1-120 (default 30)
   --natural         draw the source colors as they are
   --classic         use the short ramp \" .:-=+*#%@\"
+  --render-mode M   ascii | blocks (2x2 per cell) | braille (2x4 per cell); overrides mods
+  --dither D        none | bayer | diffuse (default bayer for blocks and braille)
   --windowed        do not attach to the desktop (debug)
   --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH
   --render OUT.gif  record an animated demo: the pointer sweeps and clicks once";
+
+/// The render override from the flags: none unless one of them was given. Sub-pixel
+/// modes dither with Bayer unless told otherwise, because a plain threshold loses tone.
+fn look(mode: Option<Mode>, dither: Option<Dither>) -> Option<Render> {
+    if mode.is_none() && dither.is_none() {
+        return None;
+    }
+    let mode = mode.unwrap_or_default();
+    let fallback = if mode == Mode::Ascii { Dither::None } else { Dither::Bayer };
+    Some(Render { mode, dither: dither.unwrap_or(fallback) })
+}
 
 fn saved_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ascii-wall").join("last-source.txt"))
@@ -67,6 +82,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         font_size: 14.0,
         fps: 30,
         ink: Ink::default(),
+        look: None,
         particles: None,
         windowed: false,
         render: None,
@@ -75,6 +91,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         size: (1920, 1080),
     };
     let mut source = None;
+    let (mut mode, mut dither) = (None, None);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().with_context(|| format!("{a} needs a value"));
@@ -94,6 +111,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
                     ParticleKind::parse(&name).with_context(|| format!("unknown particles {name}"))?,
                 ));
             }
+            "--render-mode" => {
+                let name = val()?;
+                mode = Some(Mode::parse(&name).with_context(|| format!("unknown render mode {name}"))?);
+            }
+            "--dither" => {
+                let name = val()?;
+                dither = Some(Dither::parse(&name).with_context(|| format!("unknown dither {name}"))?);
+            }
             "--windowed" => s.windowed = true,
             "--render" => s.render = Some(PathBuf::from(val()?)),
             "--seconds" => s.seconds = val()?.parse::<f32>()?.max(0.0),
@@ -106,6 +131,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
             _ => source = Some(a),
         }
     }
+    s.look = look(mode, dither);
     s.input = match source {
         Some(src) => Input::parse(&src)?,
         None => last().unwrap_or(Input::Effect(EffectKind::Plasma)),
@@ -146,6 +172,17 @@ mod tests {
         assert_eq!(s.ink.threshold, Ink::preset("gold").unwrap().threshold);
         assert_eq!(s.particles.map(|p| p.kind), Some(ParticleKind::Snow));
         assert!(parse(args(&["flow", "--style", "nope"])).is_err());
+    }
+
+    #[test]
+    fn render_flags_build_an_override_that_survives_style() {
+        let p = |args: &[&str]| parse(args.iter().map(|a| a.to_string()));
+        let s = p(&["plasma", "--render-mode", "blocks", "--style", "gold"]).unwrap();
+        assert_eq!(s.look, Some(Render { mode: Mode::Blocks, dither: Dither::Bayer }));
+        let s = p(&["plasma", "--dither", "diffuse"]).unwrap();
+        assert_eq!(s.look, Some(Render { mode: Mode::Ascii, dither: Dither::Diffuse }));
+        assert_eq!(p(&["plasma"]).unwrap().look, None);
+        assert!(p(&["plasma", "--render-mode", "pixels"]).is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use crate::convert::Ramp;
 use crate::grid::{Cell, Rgb};
+use crate::render::Render;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tint {
@@ -26,11 +27,20 @@ pub struct Ink {
     pub tint: Tint,
     /// 0..=1: bright cells flicker their glyph, like light on water.
     pub shimmer: f32,
+    /// Sub-pixel mode and dithering. The mode is fixed when a scene is built.
+    pub render: Render,
 }
 
 impl Default for Ink {
     fn default() -> Self {
-        Self { ramp: Ramp::default(), threshold: 0.0, gamma: 1.0, tint: Tint::Vivid, shimmer: 0.0 }
+        Self {
+            ramp: Ramp::default(),
+            threshold: 0.0,
+            gamma: 1.0,
+            tint: Tint::Vivid,
+            shimmer: 0.0,
+            render: Render::default(),
+        }
     }
 }
 
@@ -46,6 +56,7 @@ impl Ink {
                 gamma: 1.5,
                 tint: Tint::Duo { dark: Rgb(70, 82, 100), light: Rgb(236, 242, 255) },
                 shimmer: 0.1,
+                render: Render::default(),
             },
             "gold" => Self {
                 ramp: Ramp::new(" .,:;+*ox%O@"),
@@ -53,6 +64,7 @@ impl Ink {
                 gamma: 1.3,
                 tint: Tint::Duo { dark: Rgb(110, 70, 12), light: Rgb(255, 214, 120) },
                 shimmer: 0.35,
+                render: Render::default(),
             },
             "river" => Self {
                 ramp: Ramp::new(" .:-=+xoO0@"),
@@ -60,6 +72,7 @@ impl Ink {
                 gamma: 1.25,
                 tint: Tint::Muted { saturation: 0.55 },
                 shimmer: 0.5,
+                render: Render::default(),
             },
             "sea" => Self {
                 ramp: Ramp::new(" .:~+ox08@"),
@@ -67,6 +80,7 @@ impl Ink {
                 gamma: 1.4,
                 tint: Tint::Duo { dark: Rgb(24, 64, 74), light: Rgb(180, 245, 232) },
                 shimmer: 0.2,
+                render: Render::default(),
             },
             _ => return None,
         };
@@ -78,10 +92,15 @@ impl Ink {
         self.shimmer > 0.0
     }
 
+    /// The tone curve: 0 below the threshold, then the gamma curve up to 1.
+    pub fn tone(&self, level: f32) -> f32 {
+        let span = (1.0 - self.threshold).max(1e-3);
+        ((level - self.threshold) / span).max(0.0).powf(self.gamma.max(0.05))
+    }
+
     /// The glyph and color for `cell`. `seed` and `t` drive the shimmer.
     pub fn ink(&self, cell: &Cell, seed: u32, t: f32) -> (u8, Rgb) {
-        let span = (1.0 - self.threshold).max(1e-3);
-        let mut level = ((cell.level - self.threshold) / span).max(0.0).powf(self.gamma.max(0.05));
+        let mut level = self.tone(cell.level);
         if level <= 0.0 {
             return (b' ', Rgb::default());
         }
@@ -99,7 +118,8 @@ impl Ink {
         (ch, self.color(cell.color, level))
     }
 
-    fn color(&self, src: Rgb, level: f32) -> Rgb {
+    /// The tint for a source color at a toned level.
+    pub fn color(&self, src: Rgb, level: f32) -> Rgb {
         match self.tint {
             Tint::Source => src,
             Tint::Vivid => lift(src),

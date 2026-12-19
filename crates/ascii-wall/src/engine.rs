@@ -6,7 +6,7 @@ use crate::hook::{self, MouseEvent};
 use crate::lowimpact::{self, Load};
 use crate::show::{PointerInput, Show};
 use crate::sources::Input;
-use ascii_core::{Atlas, Ink, Pacer, ParticleSpec, Pointer, draw_into};
+use ascii_core::{Atlas, Ink, Pacer, ParticleSpec, Pointer, Render, draw_into};
 use rune::Pixels;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub enum Command {
     Show(Input),
     SetPaused(bool),
+    /// Render mode override from the tray; None follows the style or mod.
+    SetLook(Option<Render>),
     Quit,
 }
 
@@ -24,6 +26,7 @@ pub struct Config {
     pub fps: u32,
     pub ink: Ink,
     pub particles: Option<ParticleSpec>,
+    pub look: Option<Render>,
     /// Skip the over-desktop and covered-desktop checks (windowed debug mode).
     pub windowed: bool,
 }
@@ -46,7 +49,7 @@ pub fn spawn(
 
 fn open(cfg: &Config, input: &Input) -> Option<Show> {
     let size = cfg.atlas.grid_for(cfg.rect.2 as u32, cfg.rect.3 as u32);
-    match Show::open(input, size, cfg.atlas.aspect(), &cfg.ink, cfg.particles.as_ref()) {
+    match Show::open(input, size, cfg.atlas.aspect(), &cfg.ink, cfg.particles.as_ref(), cfg.look) {
         Ok(show) => {
             eprintln!("showing {} on a {}x{} grid", input.label(), size.cols, size.rows);
             crate::settings::save_last(input);
@@ -59,11 +62,12 @@ fn open(cfg: &Config, input: &Input) -> Option<Show> {
     }
 }
 
-fn run(cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on_quit: impl FnOnce()) {
+fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on_quit: impl FnOnce()) {
     lowimpact::background_thread();
     let mouse = hook::start();
     let fallback = Input::Effect(ascii_core::EffectKind::Plasma);
     let Some(mut show) = open(&cfg, &input).or_else(|| open(&cfg, &fallback)) else { return };
+    let mut current = input;
     let (w, h) = (cfg.rect.2 as u32, cfg.rect.3 as u32);
     let mut spare: Vec<u8> = Vec::new();
     let (cw, ch) = cfg.atlas.cell();
@@ -82,6 +86,15 @@ fn run(cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on
             match commands.try_recv() {
                 Ok(Command::Show(input)) => {
                     if let Some(s) = open(&cfg, &input) {
+                        show = s;
+                        pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
+                        current = input;
+                    }
+                }
+                Ok(Command::SetLook(look)) => {
+                    // The sub-pixel grid is fixed per scene, so rebuild the current one.
+                    cfg.look = look;
+                    if let Some(s) = open(&cfg, &current) {
                         show = s;
                         pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
                     }

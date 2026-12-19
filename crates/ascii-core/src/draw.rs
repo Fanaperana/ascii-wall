@@ -82,91 +82,150 @@ pub struct Mark {
     pub ch: u8,
 }
 
-/// What scripts drew this frame, cell by cell. Brighter marks win.
+/// What scripts drew this frame. Shapes land on a sub-pixel grid (`sub` per cell, 1x1 for
+/// ASCII), so blocks and braille show their edges finer; brighter marks win. Text lands
+/// per cell and always wins.
 pub struct Overlay {
     size: GridSize,
-    marks: Vec<Mark>,
+    sub: (u32, u32),
+    /// Shape marks, `size * sub` of them.
+    shapes: Vec<Mark>,
+    /// Text marks per cell (`ch != 0`).
+    text: Vec<Mark>,
     used: bool,
 }
 
 impl Overlay {
     pub fn new(size: GridSize) -> Self {
-        Self { size, marks: vec![Mark::default(); size.len()], used: false }
+        Self::with_sub(size, (1, 1))
+    }
+
+    pub fn with_sub(size: GridSize, sub: (u32, u32)) -> Self {
+        let fine = (size.cols * sub.0 * size.rows * sub.1) as usize;
+        Self { size, sub, shapes: vec![Mark::default(); fine], text: vec![Mark::default(); size.len()], used: false }
     }
 
     pub fn is_used(&self) -> bool {
         self.used
     }
+
+    /// The mark for cell `i`: its text if any, else its shape mark (1x1 sub-pixels only;
+    /// with more, the first sub-pixel).
     pub fn get(&self, i: usize) -> Mark {
-        self.marks[i]
+        let t = self.text[i];
+        if t.ch != 0 {
+            return t;
+        }
+        let (sx, sy) = self.sub;
+        let (col, row) = (i as u32 % self.size.cols, i as u32 / self.size.cols);
+        self.shapes[(row * sy * self.size.cols * sx + col * sx) as usize]
+    }
+
+    /// Text mark for cell `i` (`ch == 0` when none).
+    pub fn text(&self, i: usize) -> Mark {
+        self.text[i]
+    }
+
+    /// Shape mark for sub-pixel `j` (row-major over the sub-pixel grid).
+    pub fn shape(&self, j: usize) -> Mark {
+        self.shapes[j]
     }
 
     pub fn clear(&mut self) {
         if self.used {
-            self.marks.fill(Mark::default());
+            self.shapes.fill(Mark::default());
+            self.text.fill(Mark::default());
         }
         self.used = false;
     }
 
-    fn put(&mut self, col: i64, row: i64, mark: Mark) {
-        if col < 0 || row < 0 || col >= self.size.cols as i64 || row >= self.size.rows as i64 {
+    fn fine_dims(&self) -> (i64, i64) {
+        ((self.size.cols * self.sub.0) as i64, (self.size.rows * self.sub.1) as i64)
+    }
+
+    /// Puts a shape mark at sub-pixel (fx, fy).
+    fn put(&mut self, fx: i64, fy: i64, level: f32, color: Option<Rgb>) {
+        let (fw, fh) = self.fine_dims();
+        if fx < 0 || fy < 0 || fx >= fw || fy >= fh {
             return;
         }
-        let m = &mut self.marks[(row as u32 * self.size.cols + col as u32) as usize];
-        if mark.ch != 0 || mark.level >= m.level {
-            *m = mark;
+        let m = &mut self.shapes[(fy * fw + fx) as usize];
+        if level >= m.level {
+            *m = Mark { level, color, ch: 0 };
             self.used = true;
         }
     }
 
+    fn put_text(&mut self, col: i64, row: i64, ch: u8, color: Option<Rgb>) {
+        if col < 0 || row < 0 || col >= self.size.cols as i64 || row >= self.size.rows as i64 {
+            return;
+        }
+        self.text[(row as u32 * self.size.cols + col as u32) as usize] = Mark { level: 1.0, color, ch };
+        self.used = true;
+    }
+
     /// Draws the shape commands. Force, ripple and burst commands are left to the caller.
     pub fn apply(&mut self, cmd: &Cmd) {
+        let (sx, sy) = (self.sub.0 as f32, self.sub.1 as f32);
         match cmd {
             Cmd::Circle { x, y, r, level, color, fill } => {
-                let (r, aspect) = (r.max(0.0), 2.0);
+                // In sub-pixels: a cell is about twice as tall as wide, so one sub-pixel is
+                // `2 * sx / sy` times as tall as wide.
+                let aspect = 2.0 * sx / sy;
+                let (cx, cy, r) = (x * sx, y * sy, r.max(0.0) * sx);
                 let ry = r / aspect;
-                for row in (y - ry).floor() as i64..=(y + ry).ceil() as i64 {
-                    for col in (x - r).floor() as i64..=(x + r).ceil() as i64 {
-                        let (dx, dy) = (col as f32 + 0.5 - x, (row as f32 + 0.5 - y) * aspect);
+                let ring = 0.6 * sx;
+                for fy in (cy - ry - 1.0).floor() as i64..=(cy + ry + 1.0).ceil() as i64 {
+                    for fx in (cx - r - 1.0).floor() as i64..=(cx + r + 1.0).ceil() as i64 {
+                        let (dx, dy) = (fx as f32 + 0.5 - cx, (fy as f32 + 0.5 - cy) * aspect);
                         let d = (dx * dx + dy * dy).sqrt();
-                        let inside = if *fill { d <= r } else { (d - r).abs() <= 0.6 };
+                        let inside = if *fill { d <= r } else { (d - r).abs() <= ring };
                         if inside {
-                            self.put(col, row, Mark { level: *level, color: *color, ch: 0 });
+                            self.put(fx, fy, *level, *color);
                         }
                     }
                 }
             }
             Cmd::Line { x0, y0, x1, y1, level, color } => {
-                let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 2.0).ceil().clamp(1.0, 4096.0) as u32;
+                let (ax, ay, bx, by) = (x0 * sx, y0 * sy, x1 * sx, y1 * sy);
+                let steps = ((bx - ax).abs().max((by - ay).abs()) * 2.0).ceil().clamp(1.0, 16384.0) as u32;
                 for s in 0..=steps {
                     let k = s as f32 / steps as f32;
-                    let (x, y) = (x0 + (x1 - x0) * k, y0 + (y1 - y0) * k);
-                    self.put(x.floor() as i64, y.floor() as i64, Mark { level: *level, color: *color, ch: 0 });
+                    self.put((ax + (bx - ax) * k).floor() as i64, (ay + (by - ay) * k).floor() as i64, *level, *color);
                 }
             }
             Cmd::Rect { x, y, w, h, level, color, fill } => {
-                let (c0, r0) = (x.floor() as i64, y.floor() as i64);
-                let (c1, r1) = ((x + w).ceil() as i64 - 1, (y + h).ceil() as i64 - 1);
-                for row in r0..=r1 {
-                    for col in c0..=c1 {
-                        if *fill || row == r0 || row == r1 || col == c0 || col == c1 {
-                            self.put(col, row, Mark { level: *level, color: *color, ch: 0 });
+                let (c0, r0) = ((x * sx).floor() as i64, (y * sy).floor() as i64);
+                let (c1, r1) = (((x + w) * sx).ceil() as i64 - 1, ((y + h) * sy).ceil() as i64 - 1);
+                let (bw, bh) = (self.sub.0 as i64, self.sub.1 as i64);
+                for fy in r0..=r1 {
+                    for fx in c0..=c1 {
+                        let edge = fy < r0 + bh || fy > r1 - bh || fx < c0 + bw || fx > c1 - bw;
+                        if *fill || edge {
+                            self.put(fx, fy, *level, *color);
                         }
                     }
                 }
             }
             Cmd::Columns { x, tops, bottoms, level, color } => {
+                let (_, fh) = self.fine_dims();
                 let x0 = x.floor() as i64;
                 for (i, (top, bottom)) in tops.iter().zip(bottoms).enumerate() {
                     if !top.is_finite() || !bottom.is_finite() {
                         continue;
                     }
-                    let (r0, r1) = (top.floor().max(0.0), bottom.floor().min(self.size.rows as f32 - 1.0));
-                    if r0 > r1 {
+                    // Whole rows, as in cells: row `bottom` is included. Fractions of a row
+                    // in `top` start the band part way down the cell.
+                    let r0 = (top * sy).floor().max(0.0) as i64;
+                    let r1 = (((bottom.floor() + 1.0) * sy) as i64 - 1).min(fh - 1);
+                    if top.floor() > bottom.floor() || r0 > r1 {
                         continue;
                     }
-                    for row in r0 as i64..=r1 as i64 {
-                        self.put(x0 + i as i64, row, Mark { level: *level, color: *color, ch: 0 });
+                    let c = (x0 + i as i64) * self.sub.0 as i64;
+                    for fy in r0..=r1 {
+                        for k in 0..self.sub.0 as i64 {
+                            self.put(c + k, fy, *level, *color);
+                        }
                     }
                 }
             }
@@ -174,7 +233,7 @@ impl Overlay {
                 let (mut col, row) = (x.floor() as i64, y.floor() as i64);
                 for b in text.bytes().filter(|b| (0x20..0x7f).contains(b)) {
                     if b != b' ' {
-                        self.put(col, row, Mark { level: 1.0, color: *color, ch: b });
+                        self.put_text(col, row, b, *color);
                     }
                     col += 1;
                 }
@@ -184,11 +243,12 @@ impl Overlay {
                 if sc == 0 || sr == 0 || levels.len() != sc * sr {
                     return;
                 }
-                for row in 0..self.size.rows {
-                    for col in 0..self.size.cols {
+                let (fw, fh) = self.fine_dims();
+                for fy in 0..fh {
+                    for fx in 0..fw {
                         // Bilinear: the coarse grid is stretched, not blocky.
-                        let u = (col as f32 + 0.5) / self.size.cols as f32 * sc as f32 - 0.5;
-                        let v = (row as f32 + 0.5) / self.size.rows as f32 * sr as f32 - 0.5;
+                        let u = (fx as f32 + 0.5) / fw as f32 * sc as f32 - 0.5;
+                        let v = (fy as f32 + 0.5) / fh as f32 * sr as f32 - 0.5;
                         let (u0, v0) = (u.floor().clamp(0.0, (sc - 1) as f32), v.floor().clamp(0.0, (sr - 1) as f32));
                         let (u1, v1) = ((u0 + 1.0).min((sc - 1) as f32), (v0 + 1.0).min((sr - 1) as f32));
                         let (fu, fv) = ((u - u0).clamp(0.0, 1.0), (v - v0).clamp(0.0, 1.0));
@@ -197,7 +257,7 @@ impl Overlay {
                         let bottom = at(u0, v1) * (1.0 - fu) + at(u1, v1) * fu;
                         let level = top * (1.0 - fv) + bottom * fv;
                         if level > 0.0 {
-                            self.put(col as i64, row as i64, Mark { level, color: *color, ch: 0 });
+                            self.put(fx, fy, level, *color);
                         }
                     }
                 }

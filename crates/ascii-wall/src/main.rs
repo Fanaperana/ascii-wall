@@ -78,6 +78,7 @@ fn run() -> Result<()> {
                     atlas,
                     fps: settings.fps,
                     ink: settings.ink.clone(),
+                    look: settings.look,
                     particles: settings.particles.clone(),
                     windowed: settings.windowed,
                 };

@@ -25,7 +25,11 @@ as tall as wide; `circle` corrects for that.
   relative to the mod file.
 - `style`: `"classic"`, `"snow"`, `"gold"`, `"river"`, `"sea"`, or a table with `preset`,
   `ramp` (dark to light characters), `threshold` (0..1: darker is empty), `gamma`,
-  `shimmer` (0..1), `tint` (`"source"`, `"vivid"`, `{muted = 0.5}` or `{dark, light}`).
+  `shimmer` (0..1), `tint` (`"source"`, `"vivid"`, `{muted = 0.5}` or `{dark, light}`),
+  `mode` (`"ascii"`, `"blocks"`, `"braille"`) and `dither` (`"none"`, `"bayer"`, `"diffuse"`;
+  blocks and braille default to `"bayer"`). In blocks and braille, shapes and `wall.shade`
+  draw at sub-pixel resolution; `wall.text` stays characters. `--render-mode` and the tray win
+  over the mod's choice.
 - `particles`: `"snow"`, `"sparkle"`, `"dust"`, or a table with `kind`, `count`, `color`,
   `glyphs`, `speed`.
 - `reactions`: `false` turns off the built-in mouse bend and click ripple.

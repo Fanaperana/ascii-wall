@@ -26,6 +26,7 @@
 - **Lives behind your desktop icons.** Your icons, shortcuts and right-click menu keep working.
 - **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII.
 - **Reacts to you.** Characters bend away from the cursor, and a click sends a ripple.
+- **Three render modes:** `ascii` (characters), `blocks` (2x2 sub-pixels per cell) and `braille` (2x4 dots per cell), with `bayer` or `diffuse` dithering for smooth gradients. Blocks and braille show 4 or 8 times the detail of ASCII.
 - **Ink styles:** `classic`, `snow`, `gold`, `river` and `sea`. Add particles: `snow`, `sparkle` or `dust`.
 - **Six night scenes drawn in code**, with no video file: `nightcity`, `moonpeak`, `aurora`, `moonsea`, `desert` and `underwater`. Each one reacts to the mouse in its own way.
 - **Mods in Lua or JavaScript.** One file is one wallpaper. Save the file and the wallpaper reloads in less than a second.
@@ -71,6 +72,19 @@ cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --style snow --parti
 cargo run --release -p ascii-wall -- C:\Videos\waves.mp4 --style sea
 cargo run --release -p ascii-wall -- plasma
 ```
+
+### Render modes
+
+```powershell
+cargo run --release -p ascii-wall -- aurora --render-mode blocks
+cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --render-mode braille --dither diffuse
+```
+
+`--render-mode` is `ascii` (default), `blocks` or `braille`. `--dither` is `none`, `bayer`
+(a regular pattern, the default for blocks and braille) or `diffuse` (a grain, Floyd–Steinberg).
+Dither also works in ASCII mode. The tray has the same choices under **Render**.
+
+![aurora in ascii, blocks and braille](docs/render-modes.png)
 
 Use the tray icon to choose a mod, an effect or a file, to pause, or to quit.
 The next start shows the last source you used.

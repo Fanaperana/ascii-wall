@@ -2,7 +2,7 @@
 
 use crate::engine::Command;
 use crate::sources::Input;
-use ascii_core::EffectKind;
+use ascii_core::{Dither, EffectKind, Mode, Render};
 use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -40,12 +40,24 @@ fn menu(paused: bool) -> Vec<TrayItem> {
             "Effect",
             EffectKind::ALL.iter().map(|k| TrayItem::action(format!("effect:{}", k.name()), k.name())),
         ),
+        TrayItem::submenu("Render", LOOKS.iter().map(|(id, label, _)| TrayItem::action(format!("look:{id}"), *label))),
         TrayItem::action("open", "Open image, video or mod…"),
         TrayItem::Separator,
         TrayItem::check("pause", "Pause", paused),
         TrayItem::action("quit", "Quit"),
     ]
 }
+
+/// Tray render choices: id, label, override (None follows the style or mod).
+const LOOKS: [(&str, &str, Option<Render>); 7] = [
+    ("auto", "As the style or mod says", None),
+    ("ascii", "ASCII", Some(Render { mode: Mode::Ascii, dither: Dither::None })),
+    ("ascii-dither", "ASCII, dithered", Some(Render { mode: Mode::Ascii, dither: Dither::Bayer })),
+    ("blocks", "Blocks (2x2)", Some(Render { mode: Mode::Blocks, dither: Dither::Bayer })),
+    ("blocks-grain", "Blocks, fine grain", Some(Render { mode: Mode::Blocks, dither: Dither::Diffuse })),
+    ("braille", "Braille dots (2x4)", Some(Render { mode: Mode::Braille, dither: Dither::Bayer })),
+    ("braille-grain", "Braille dots, fine grain", Some(Render { mode: Mode::Braille, dither: Dither::Diffuse })),
+];
 
 fn pick_file(commands: Sender<Command>) {
     std::thread::spawn(move || {
@@ -110,6 +122,10 @@ pub fn start(commands: Sender<Command>) -> Option<Arc<Mutex<Option<Tray>>>> {
             other => {
                 if let (Some(name), Some(dir)) = (other.strip_prefix("mod:"), crate::mods::dir()) {
                     let _ = tx.send(Command::Show(Input::Mod(dir.join(name))));
+                } else if let Some((_, _, look)) =
+                    other.strip_prefix("look:").and_then(|id| LOOKS.iter().find(|l| l.0 == id))
+                {
+                    let _ = tx.send(Command::SetLook(*look));
                 } else if let Some(kind) = other.strip_prefix("effect:").and_then(EffectKind::parse) {
                     let _ = tx.send(Command::Show(Input::Effect(kind)));
                 }

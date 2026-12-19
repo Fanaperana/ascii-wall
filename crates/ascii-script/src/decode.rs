@@ -2,7 +2,7 @@
 //! a panic: a mod is untrusted code.
 
 use crate::value::Value;
-use ascii_core::{Cmd, EffectKind, Ink, MAX_CMDS, ParticleKind, ParticleSpec, Ramp, Rgb, Tint};
+use ascii_core::{Cmd, Dither, EffectKind, Ink, MAX_CMDS, Mode, ParticleKind, ParticleSpec, Ramp, Rgb, Tint};
 use std::path::{Path, PathBuf};
 
 /// What a mod's `setup` returns.
@@ -69,6 +69,16 @@ fn ink(v: &Value) -> Result<Ink, String> {
     }
     if let Some(s) = v.get("shimmer").f32() {
         ink.shimmer = s.clamp(0.0, 1.0);
+    }
+    if let Some(m) = v.get("mode").str() {
+        ink.render.mode = Mode::parse(m).ok_or_else(|| format!("unknown mode '{m}': use ascii, blocks or braille"))?;
+        if ink.render.mode != Mode::Ascii {
+            ink.render.dither = Dither::Bayer;
+        }
+    }
+    if let Some(d) = v.get("dither").str() {
+        ink.render.dither =
+            Dither::parse(d).ok_or_else(|| format!("unknown dither '{d}': use none, bayer or diffuse"))?;
     }
     match v.get("tint") {
         Value::Nil => {}
@@ -244,6 +254,18 @@ mod tests {
         assert_eq!(c.particles.unwrap().count, 5000, "capped");
         assert!(!c.reactions);
         assert!(config(&Value::map([("style", s("nope"))]), Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn style_mode_defaults_to_bayer_and_dither_overrides_it() {
+        let style =
+            |pairs: Vec<(&'static str, Value)>| config(&Value::map([("style", Value::map(pairs))]), Path::new("."));
+        let c = style(vec![("mode", s("braille"))]).unwrap();
+        assert_eq!((c.ink.render.mode, c.ink.render.dither), (Mode::Braille, Dither::Bayer));
+        let c = style(vec![("mode", s("blocks")), ("dither", s("diffuse"))]).unwrap();
+        assert_eq!((c.ink.render.mode, c.ink.render.dither), (Mode::Blocks, Dither::Diffuse));
+        assert!(style(vec![("mode", s("pixels"))]).is_err());
+        assert!(style(vec![("dither", s("noise"))]).is_err());
     }
 
     #[test]
