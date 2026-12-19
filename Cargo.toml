@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/ascii-core", "crates/ascii-wall"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.dependencies]
+ascii-core = { path = "crates/ascii-core" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d8452f85de5887ea20a6bed4a20c79f641682170" }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev]
+opt-level = 1

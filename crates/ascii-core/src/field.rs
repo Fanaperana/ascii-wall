@@ -1,0 +1,229 @@
+//! Pointer physics on the grid: the cursor pushes glyphs away, a click sends a ripple,
+//! and springs pull every glyph back home. Units are cells; time is seconds.
+
+use crate::grid::GridSize;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointer {
+    pub col: f32,
+    pub row: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Ripple {
+    at: Pointer,
+    age: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FieldTuning {
+    /// Cursor influence radius, in cell widths.
+    pub radius: f32,
+    /// Peak push at the cursor, in cells per second squared.
+    pub push: f32,
+    pub spring: f32,
+    pub damping: f32,
+    /// Ripple ring speed, in cell widths per second.
+    pub ripple_speed: f32,
+    pub ripple_life: f32,
+    pub ripple_width: f32,
+}
+
+impl Default for FieldTuning {
+    fn default() -> Self {
+        Self {
+            radius: 9.0,
+            push: 260.0,
+            spring: 90.0,
+            damping: 12.0,
+            ripple_speed: 45.0,
+            ripple_life: 1.6,
+            ripple_width: 2.5,
+        }
+    }
+}
+
+pub struct Field {
+    size: GridSize,
+    /// Cell height / width, so distances are round on screen.
+    aspect: f32,
+    tuning: FieldTuning,
+    offset: Vec<[f32; 2]>,
+    vel: Vec<[f32; 2]>,
+    glow: Vec<f32>,
+    pointer: Option<Pointer>,
+    ripples: Vec<Ripple>,
+    /// True while any glyph is away from home or a ripple runs: the frame must redraw.
+    active: bool,
+}
+
+const MAX_RIPPLES: usize = 8;
+const REST: f32 = 0.002;
+
+impl Field {
+    pub fn new(size: GridSize, aspect: f32) -> Self {
+        Self::with_tuning(size, aspect, FieldTuning::default())
+    }
+
+    pub fn with_tuning(size: GridSize, aspect: f32, tuning: FieldTuning) -> Self {
+        let n = size.len();
+        Self {
+            size,
+            aspect,
+            tuning,
+            offset: vec![[0.0; 2]; n],
+            vel: vec![[0.0; 2]; n],
+            glow: vec![0.0; n],
+            pointer: None,
+            ripples: Vec::new(),
+            active: false,
+        }
+    }
+
+    pub fn size(&self) -> GridSize {
+        self.size
+    }
+    pub fn is_active(&self) -> bool {
+        self.active || self.pointer.is_some() || !self.ripples.is_empty()
+    }
+
+    pub fn set_pointer(&mut self, pointer: Option<Pointer>) {
+        self.pointer = pointer;
+    }
+
+    pub fn click(&mut self, at: Pointer) {
+        if self.ripples.len() == MAX_RIPPLES {
+            self.ripples.remove(0);
+        }
+        self.ripples.push(Ripple { at, age: 0.0 });
+    }
+
+    /// Glyph offset from its home, in cells.
+    pub fn offset(&self, i: usize) -> [f32; 2] {
+        self.offset[i]
+    }
+    /// Extra brightness in 0..=1 from the cursor and ripples.
+    pub fn glow(&self, i: usize) -> f32 {
+        self.glow[i]
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        // Large gaps (sleep, pause) must not explode the springs.
+        let dt = dt.clamp(0.0, 1.0 / 30.0);
+        let t = self.tuning;
+        for r in &mut self.ripples {
+            r.age += dt;
+        }
+        self.ripples.retain(|r| r.age < t.ripple_life);
+
+        let mut moving = false;
+        for row in 0..self.size.rows {
+            for col in 0..self.size.cols {
+                let i = (row * self.size.cols + col) as usize;
+                let (cx, cy) = (col as f32 + 0.5, row as f32 + 0.5);
+                let mut force = [0.0f32; 2];
+                let mut glow = 0.0f32;
+                if let Some(p) = self.pointer {
+                    let (dx, dy) = (cx - p.col, (cy - p.row) * self.aspect);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    if d < t.radius {
+                        let k = 1.0 - d / t.radius;
+                        let k2 = k * k;
+                        let inv = 1.0 / d.max(0.3);
+                        force[0] += dx * inv * t.push * k2;
+                        force[1] += dy * inv * t.push * k2 / self.aspect;
+                        glow = glow.max(k2 * 0.6);
+                    }
+                }
+                for r in &self.ripples {
+                    let (dx, dy) = (cx - r.at.col, (cy - r.at.row) * self.aspect);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let ring = t.ripple_speed * r.age;
+                    let band = (-((d - ring) / t.ripple_width).powi(2)).exp();
+                    let fade = 1.0 - r.age / t.ripple_life;
+                    let k = band * fade;
+                    if k > 0.01 {
+                        let inv = 1.0 / d.max(0.3);
+                        force[0] += dx * inv * t.push * 1.5 * k;
+                        force[1] += dy * inv * t.push * 1.5 * k / self.aspect;
+                        glow = glow.max(k);
+                    }
+                }
+                let (o, v) = (&mut self.offset[i], &mut self.vel[i]);
+                for a in 0..2 {
+                    let acc = force[a] - t.spring * o[a] - t.damping * v[a];
+                    v[a] += acc * dt;
+                    o[a] += v[a] * dt;
+                }
+                if o[0].abs() > REST || o[1].abs() > REST || v[0].abs() > REST || v[1].abs() > REST {
+                    moving = true;
+                } else {
+                    *o = [0.0; 2];
+                    *v = [0.0; 2];
+                }
+                // Glow follows its target fast up, slower down.
+                let g = &mut self.glow[i];
+                *g = if glow > *g { glow } else { (*g - dt * 2.5).max(glow) };
+                if *g > REST {
+                    moving = true;
+                }
+            }
+        }
+        self.active = moving;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: GridSize = GridSize { cols: 40, rows: 20 };
+
+    fn idx(col: u32, row: u32) -> usize {
+        (row * SIZE.cols + col) as usize
+    }
+
+    #[test]
+    fn cursor_pushes_neighbours_away_and_springs_return_them() {
+        let mut f = Field::new(SIZE, 2.0);
+        f.set_pointer(Some(Pointer { col: 20.0, row: 10.0 }));
+        for _ in 0..30 {
+            f.step(1.0 / 60.0);
+        }
+        // The cell right of the cursor moves right; the one to the left moves left.
+        assert!(f.offset(idx(22, 9))[0] > 0.1, "right neighbour {:?}", f.offset(idx(22, 9)));
+        assert!(f.offset(idx(17, 9))[0] < -0.1);
+        // Far cells stay home.
+        assert_eq!(f.offset(idx(0, 0)), [0.0, 0.0]);
+        f.set_pointer(None);
+        for _ in 0..300 {
+            f.step(1.0 / 60.0);
+        }
+        assert!(f.offset(idx(22, 9))[0].abs() < 0.01);
+        assert!(!f.is_active(), "field comes to rest");
+    }
+
+    #[test]
+    fn ripple_ring_travels_outward_and_dies() {
+        let mut f = Field::new(SIZE, 2.0);
+        f.click(Pointer { col: 20.0, row: 10.0 });
+        for _ in 0..12 {
+            f.step(1.0 / 60.0);
+        }
+        // After 0.2 s the ring is about 9 cells out: a cell there glows, the centre less.
+        let ring = f.glow(idx(29, 10));
+        assert!(ring > 0.3, "ring glow {ring}");
+        for _ in 0..200 {
+            f.step(1.0 / 60.0);
+        }
+        assert!(!f.is_active());
+    }
+
+    #[test]
+    fn huge_time_step_is_clamped() {
+        let mut f = Field::new(SIZE, 2.0);
+        f.set_pointer(Some(Pointer { col: 20.0, row: 10.0 }));
+        f.step(10.0);
+        assert!(f.offset(idx(21, 10))[0].abs() < 5.0);
+    }
+}

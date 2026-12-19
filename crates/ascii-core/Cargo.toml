@@ -1,0 +1,9 @@
+[package]
+name = "ascii-core"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+thiserror = "2"
+fontdue = "0.9"
