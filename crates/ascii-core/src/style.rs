@@ -91,10 +91,18 @@ impl Grade {
 
     /// Background dots and inverse on a toned value.
     pub fn finish(&self, tone: f32) -> f32 {
+        self.invert(self.floor(tone))
+    }
+
+    /// Lifts dark tones to the bg dither floor, so empty areas get sparse dots.
+    pub fn floor(&self, tone: f32) -> f32 {
         let floor = self.bg_dither.clamp(0.0, 1.0) * 0.5;
-        let t = floor + (1.0 - floor) * tone;
+        floor + (1.0 - floor) * tone
+    }
+
+    pub fn invert(&self, tone: f32) -> f32 {
         let k = self.inverse_dither.clamp(0.0, 1.0);
-        t + (1.0 - 2.0 * t) * k
+        tone + (1.0 - 2.0 * tone) * k
     }
 
     pub fn is_neutral(&self) -> bool {
@@ -233,7 +241,7 @@ impl Ink {
     /// The tint for a source color at a toned level.
     pub fn color(&self, src: Rgb, level: f32) -> Rgb {
         match self.tint {
-            Tint::Source => src,
+            Tint::Source => at_least(src, MIN_VALUE),
             Tint::Vivid => lift(src),
             Tint::Muted { saturation } => {
                 let l = (src.luma() * 255.0) as u8;
@@ -242,6 +250,21 @@ impl Ink {
             Tint::Duo { dark, light } => dark.lerp(light, level),
         }
     }
+}
+
+/// The dimmest a drawn glyph gets in source color: a dot on a black pixel stays visible.
+const MIN_VALUE: u8 = 60;
+
+/// Raises the brightest channel to `min` and keeps hue; brighter colors do not change.
+pub fn at_least(c: Rgb, min: u8) -> Rgb {
+    let max = c.0.max(c.1).max(c.2);
+    if max >= min {
+        return c;
+    }
+    if max == 0 {
+        return Rgb(min, min, min);
+    }
+    c.scale(min as f32 / max as f32)
 }
 
 /// Lifts value to 0.35..1 and keeps hue.
@@ -301,5 +324,15 @@ mod tests {
         let ink = Ink { shimmer: 1.0, ..Ink::default() };
         let frames: std::collections::HashSet<u8> = (0..40).map(|i| ink.ink(&cell(0.7), 7, i as f32 / 8.0).0).collect();
         assert!(frames.len() > 1);
+    }
+
+    #[test]
+    fn source_color_keeps_a_drawn_glyph_visible() {
+        let ink = Ink { tint: Tint::Source, ..Ink::default() };
+        assert_eq!(ink.color(Rgb(0, 0, 0), 0.2), Rgb(MIN_VALUE, MIN_VALUE, MIN_VALUE));
+        assert_eq!(ink.color(Rgb(200, 100, 0), 0.8), Rgb(200, 100, 0));
+        let dim = ink.color(Rgb(20, 10, 0), 0.2);
+        assert_eq!(dim.0, MIN_VALUE);
+        assert!(dim.1 > dim.2, "hue kept: {dim:?}");
     }
 }

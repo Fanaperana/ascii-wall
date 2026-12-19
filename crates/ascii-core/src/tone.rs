@@ -55,11 +55,13 @@ impl Toner {
     pub fn tone(&self, ink: &Ink, level: f32, cell: usize, col: f32, row: f32, size: GridSize) -> f32 {
         let u = col / size.cols as f32 * 2.0 - 1.0;
         let v = row / size.rows as f32 * 2.0 - 1.0;
-        let mut t = ink.tone(ink.grade.adjust(level, u, v));
+        // The noise multiplies after the bg floor, so it also moves the dots in empty areas:
+        // the field covers the whole screen, not only the lit parts of the picture.
+        let mut t = ink.grade.floor(ink.tone(ink.grade.adjust(level, u, v)));
         if let Some(f) = self.noise.get(cell) {
             t *= f;
         }
-        ink.grade.finish(t.clamp(0.0, 1.0))
+        ink.grade.invert(t.clamp(0.0, 1.0))
     }
 
     /// Edge strength per cell (Sobel on `tones`, 0..=1).
@@ -129,6 +131,19 @@ mod tests {
         t.find_edges(&tones, SIZE);
         assert_eq!(t.cross(10 + 1), None, "flat area");
         assert_eq!(t.cross(10 + 5), Some(b'X'), "hard edge");
+    }
+
+    #[test]
+    fn noise_moves_the_bg_dots_in_empty_areas() {
+        let mut ink = Ink { noise: crate::noise::NoiseField { strength: 0.6, ..Default::default() }, ..Ink::default() };
+        ink.grade.bg_dither = 0.2;
+        let size = GridSize { cols: 40, rows: 10 };
+        let mut t = Toner::default();
+        t.prepare(&ink, size, 2.0, 1.0);
+        let tones: Vec<f32> =
+            (0..size.len()).map(|i| t.tone(&ink, 0.0, i, (i % 40) as f32, (i / 40) as f32, size)).collect();
+        let (lo, hi) = tones.iter().fold((1.0f32, 0.0f32), |(a, b), &x| (a.min(x), b.max(x)));
+        assert!(hi - lo > 0.03, "black area should vary with the noise: {lo}..{hi}");
     }
 
     #[test]
