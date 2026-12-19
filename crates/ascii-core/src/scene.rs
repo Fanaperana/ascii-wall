@@ -1,27 +1,23 @@
-//! A scene: one source (effect, still image or clip) plus the pointer field, composed
-//! into the glyph list the renderer draws.
+//! A scene: one source (effect, still image or clip) styled by an ink, plus the pointer
+//! field, particles and the script overlay, composed into the glyph list the renderer draws.
 
-use crate::convert::{Ramp, convert, stretch};
+use crate::convert::{convert, stretch};
+use crate::draw::{Cmd, Overlay};
 use crate::effects::{Effect, EffectKind};
-use crate::field::Field;
+use crate::field::{Field, Pointer};
 use crate::frame::RgbaFrame;
-use crate::grid::{Grid, GridSize, Rgb};
+use crate::grid::{Cell, Grid, GridSize, Rgb};
+use crate::particles::{ParticleKind, ParticleSpec, Particles};
+use crate::style::Ink;
 
 pub enum Source {
+    /// Nothing under the overlay and particles (a script draws everything).
+    Empty,
     Effect(EffectKind),
     Still(RgbaFrame),
     /// Frames with their display time in seconds. May start empty and grow with
     /// [`Scene::push_frame`] while a video decodes.
     Clip(Vec<(RgbaFrame, f32)>),
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ColorMode {
-    /// The source color as averaged.
-    Natural,
-    /// Each color raised to full value: hue comes from the image, brightness from the glyph.
-    #[default]
-    Vivid,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -34,10 +30,13 @@ pub struct Glyph {
 }
 
 enum Body {
+    Static,
     Effect(Effect),
-    Still,
     Clip { frames: Vec<(Grid, f32)>, shown: Option<usize> },
 }
+
+/// Sparks per click when built-in reactions are on.
+const CLICK_SPARKS: usize = 28;
 
 pub struct Scene {
     size: GridSize,
@@ -45,22 +44,28 @@ pub struct Scene {
     body: Body,
     base: Grid,
     field: Field,
-    ramp: Ramp,
-    colors: ColorMode,
+    ink: Ink,
+    particles: Option<Particles>,
+    sparks: Particles,
+    overlay: Overlay,
+    overlay_drawn: bool,
+    pointer: Option<Pointer>,
+    reactions: bool,
     out: Vec<Glyph>,
+    levels: Vec<f32>,
     clock: f32,
     dirty: bool,
 }
 
 impl Scene {
-    pub fn new(source: Source, size: GridSize, aspect: f32, ramp: Ramp, colors: ColorMode) -> Self {
+    pub fn new(source: Source, size: GridSize, aspect: f32, ink: Ink) -> Self {
         let mut base = Grid::new(size);
         let body = match source {
+            Source::Empty => Body::Static,
             Source::Effect(kind) => Body::Effect(Effect::new(kind, size)),
             Source::Still(frame) => {
-                base = convert(&frame, size, aspect);
-                stretch(&mut base);
-                Body::Still
+                base = stretched(&frame, size, aspect);
+                Body::Static
             }
             Source::Clip(frames) => Body::Clip {
                 frames: frames.iter().map(|(f, d)| (stretched(f, size, aspect), d.max(0.001))).collect(),
@@ -73,9 +78,15 @@ impl Scene {
             body,
             base,
             field: Field::new(size, aspect),
-            ramp,
-            colors,
+            ink,
+            particles: None,
+            sparks: Particles::new(ParticleSpec::new(ParticleKind::Spark), size),
+            overlay: Overlay::new(size),
+            overlay_drawn: false,
+            pointer: None,
+            reactions: true,
             out: vec![Glyph::default(); size.len()],
+            levels: vec![0.0; size.len()],
             clock: 0.0,
             dirty: true,
         }
@@ -84,11 +95,40 @@ impl Scene {
     pub fn size(&self) -> GridSize {
         self.size
     }
-    pub fn field_mut(&mut self) -> &mut Field {
-        &mut self.field
-    }
     pub fn glyphs(&self) -> &[Glyph] {
         &self.out
+    }
+    pub fn clock(&self) -> f32 {
+        self.clock
+    }
+
+    pub fn set_ink(&mut self, ink: Ink) {
+        self.ink = ink;
+        self.dirty = true;
+    }
+
+    pub fn set_particles(&mut self, spec: Option<ParticleSpec>) {
+        self.particles = spec.map(|s| Particles::new(s, self.size));
+        self.dirty = true;
+    }
+
+    /// Built-in reactions: the cursor pushes glyphs, a click ripples and bursts.
+    /// Mods turn them off to define their own.
+    pub fn set_reactions(&mut self, on: bool) {
+        self.reactions = on;
+    }
+
+    pub fn set_pointer(&mut self, pointer: Option<Pointer>) {
+        self.pointer = pointer;
+        self.field.set_pointer(if self.reactions { pointer } else { None });
+    }
+
+    pub fn click(&mut self, at: Pointer) {
+        if !self.reactions {
+            return;
+        }
+        self.field.click(at);
+        self.sparks.burst(at, CLICK_SPARKS);
     }
 
     /// Adds a clip frame. Ignored when the scene is not a clip.
@@ -105,6 +145,23 @@ impl Scene {
         }
     }
 
+    /// Drops what scripts drew last frame. Call before applying a frame's commands.
+    pub fn clear_overlay(&mut self) {
+        self.overlay.clear();
+    }
+
+    /// Applies script commands: shapes go to the overlay, the rest act on field and sparks.
+    pub fn apply(&mut self, cmds: &[Cmd]) {
+        for cmd in cmds {
+            match *cmd {
+                Cmd::Push { x, y, r, strength } => self.field.push(Pointer { col: x, row: y }, r, strength),
+                Cmd::Ripple { x, y } => self.field.click(Pointer { col: x, row: y }),
+                Cmd::Burst { x, y, n } => self.sparks.burst(Pointer { col: x, row: y }, n as usize),
+                _ => self.overlay.apply(cmd),
+            }
+        }
+    }
+
     /// Advances time by `dt` seconds. Returns true when the glyphs changed and must redraw.
     pub fn step(&mut self, dt: f32) -> bool {
         self.clock += dt;
@@ -114,7 +171,7 @@ impl Scene {
                 effect.fill(&mut self.base, self.clock, dt);
                 changed = true;
             }
-            Body::Still => {}
+            Body::Static => {}
             Body::Clip { frames, shown } => {
                 if let Some(i) = clip_index(frames, self.clock)
                     && *shown != Some(i)
@@ -128,6 +185,19 @@ impl Scene {
         let was_active = self.field.is_active();
         self.field.step(dt);
         changed |= was_active || self.field.is_active();
+        if let Some(p) = &mut self.particles {
+            p.step(dt, self.size, self.pointer);
+            changed = true;
+        }
+        if !self.sparks.is_empty() {
+            self.sparks.step(dt, self.size, None);
+            changed = true;
+        }
+        changed |= self.ink.animates();
+        // Redraw once more after the overlay empties, so its last marks go away.
+        let drawn = self.overlay.is_used();
+        changed |= drawn || self.overlay_drawn;
+        self.overlay_drawn = drawn;
         if changed {
             self.compose();
         }
@@ -136,16 +206,42 @@ impl Scene {
 
     fn compose(&mut self) {
         let white = Rgb(255, 255, 255);
-        for (i, (cell, out)) in self.base.cells().iter().zip(self.out.iter_mut()).enumerate() {
+        let t = self.clock;
+        let size = self.size;
+        for (i, cell) in self.base.cells().iter().enumerate() {
             let glow = self.field.glow(i);
-            let level = (cell.level + glow * 0.45).min(1.0);
-            let color = match self.colors {
-                ColorMode::Natural => cell.color,
-                ColorMode::Vivid => vivid(cell.color),
-            };
+            let lit = Cell { level: (cell.level + glow * 0.45).min(1.0), color: cell.color };
+            let (mut ch, mut color) = self.ink.ink(&lit, i as u32, t);
+            let mut level = if ch == b' ' { 0.0 } else { lit.level };
+            let mark = self.overlay.get(i);
+            if mark.ch != 0 {
+                (ch, color, level) = (mark.ch, mark.color.unwrap_or(white), 1.0);
+            } else if mark.level > 0.0 && mark.level >= level {
+                let src = Cell { level: mark.level, color: mark.color.unwrap_or(cell.color) };
+                let (c, inked) = self.ink.ink(&src, i as u32, t);
+                // An explicit color wins over the ink's tint.
+                let col = mark.color.map_or(inked, |c| c.scale(0.45 + 0.55 * mark.level));
+                if c != b' ' {
+                    (ch, color, level) = (c, col, mark.level);
+                }
+            }
             let [dx, dy] = self.field.offset(i);
-            *out = Glyph { ch: self.ramp.glyph(level), color: color.lerp(white, glow * 0.55), dx, dy };
+            self.out[i] = Glyph { ch, color: color.lerp(white, glow * 0.55), dx, dy };
+            self.levels[i] = level;
         }
+        let (out, levels) = (&mut self.out, &mut self.levels);
+        let mut dot = |d: crate::particles::Dot| {
+            let i = (d.row * size.cols + d.col) as usize;
+            if d.level >= levels[i] {
+                out[i].ch = d.ch;
+                out[i].color = d.color;
+                levels[i] = d.level;
+            }
+        };
+        if let Some(p) = &self.particles {
+            p.dots(size, &mut dot);
+        }
+        self.sparks.dots(size, &mut dot);
     }
 }
 
@@ -171,35 +267,27 @@ fn clip_index(frames: &[(Grid, f32)], clock: f32) -> Option<usize> {
     Some(frames.len() - 1)
 }
 
-/// Lifts value to 0.35..1 and keeps hue: dark areas stay darker than bright ones, but no
-/// glyph is drawn too dark to read.
-fn vivid(c: Rgb) -> Rgb {
-    let max = c.0.max(c.1).max(c.2);
-    if max == 0 {
-        return Rgb(60, 60, 60);
-    }
-    let v = max as f32 / 255.0;
-    let target = 0.35 + 0.65 * v;
-    c.scale(target * 255.0 / max as f32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::field::Pointer;
+    use crate::convert::Ramp;
+    use crate::style::Tint;
 
     const SIZE: GridSize = GridSize { cols: 20, rows: 10 };
 
     fn solid(px: [u8; 4]) -> RgbaFrame {
         RgbaFrame::new(8, 8, px.repeat(64)).unwrap()
     }
+    fn plain() -> Ink {
+        Ink { ramp: Ramp::new(Ramp::CLASSIC), tint: Tint::Source, ..Ink::default() }
+    }
 
     #[test]
     fn still_scene_draws_once_then_rests_until_the_pointer_moves() {
-        let mut s = Scene::new(Source::Still(solid([200, 100, 0, 255])), SIZE, 2.0, Ramp::default(), ColorMode::Vivid);
+        let mut s = Scene::new(Source::Still(solid([200, 100, 0, 255])), SIZE, 2.0, Ink::default());
         assert!(s.step(1.0 / 60.0), "first frame draws");
         assert!(!s.step(1.0 / 60.0), "a still image rests: no CPU while idle");
-        s.field_mut().set_pointer(Some(Pointer { col: 10.0, row: 5.0 }));
+        s.set_pointer(Some(Pointer { col: 10.0, row: 5.0 }));
         assert!(s.step(1.0 / 60.0));
         let c = s.glyphs()[0].color;
         assert!(c.0 > 200 && c.1 > 90 && c.1 < 120 && c.2 == 0, "vivid lifts value, keeps hue: {c:?}");
@@ -208,7 +296,7 @@ mod tests {
     #[test]
     fn clip_loops_through_frames_by_duration() {
         let frames = vec![(solid([0, 0, 0, 255]), 0.5), (solid([255, 255, 255, 255]), 0.5)];
-        let mut s = Scene::new(Source::Clip(frames), SIZE, 2.0, Ramp::new(Ramp::CLASSIC), ColorMode::Natural);
+        let mut s = Scene::new(Source::Clip(frames), SIZE, 2.0, plain());
         s.step(0.1);
         assert_eq!(s.glyphs()[0].ch, b' ');
         s.step(0.5);
@@ -219,11 +307,46 @@ mod tests {
 
     #[test]
     fn empty_clip_waits_for_pushed_frames() {
-        let mut s = Scene::new(Source::Clip(Vec::new()), SIZE, 2.0, Ramp::new(Ramp::CLASSIC), ColorMode::Natural);
+        let mut s = Scene::new(Source::Clip(Vec::new()), SIZE, 2.0, plain());
         s.step(0.1);
         s.push_frame(&solid([255, 255, 255, 255]), 1.0 / 24.0);
         assert!(s.step(0.1));
         assert_eq!(s.glyphs()[0].ch, b'@');
         assert_eq!(s.frame_count(), 1);
+    }
+
+    #[test]
+    fn script_text_and_shapes_draw_over_an_empty_scene_then_clear() {
+        let mut s = Scene::new(Source::Empty, SIZE, 2.0, plain());
+        s.apply(&[Cmd::Text { x: 0.0, y: 0.0, text: "hi".into(), color: Some(Rgb(1, 2, 3)) }]);
+        assert!(s.step(0.1));
+        assert_eq!((s.glyphs()[0].ch, s.glyphs()[0].color), (b'h', Rgb(1, 2, 3)));
+        s.clear_overlay();
+        assert!(s.step(0.1), "one more frame erases it");
+        assert_eq!(s.glyphs()[0].ch, b' ');
+        assert!(!s.step(0.1), "then it rests");
+    }
+
+    #[test]
+    fn reactions_off_ignores_the_pointer_and_clicks() {
+        let mut s = Scene::new(Source::Still(solid([255, 255, 255, 255])), SIZE, 2.0, plain());
+        s.set_reactions(false);
+        s.step(0.1);
+        s.set_pointer(Some(Pointer { col: 10.0, row: 5.0 }));
+        s.click(Pointer { col: 10.0, row: 5.0 });
+        assert!(!s.step(0.1));
+    }
+
+    #[test]
+    fn click_bursts_sparks_that_fade() {
+        let mut s = Scene::new(Source::Empty, SIZE, 2.0, plain());
+        s.step(0.1);
+        s.click(Pointer { col: 10.0, row: 5.0 });
+        s.step(1.0 / 30.0);
+        assert!(s.glyphs().iter().any(|g| g.ch != b' '));
+        for _ in 0..60 {
+            s.step(1.0 / 30.0);
+        }
+        assert!(s.glyphs().iter().all(|g| g.ch == b' '));
     }
 }

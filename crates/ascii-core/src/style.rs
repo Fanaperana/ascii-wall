@@ -1,0 +1,173 @@
+//! Ink: how cell levels become glyphs and colors. Dark cells below the threshold stay
+//! empty, so light carries the picture and black is space.
+
+use crate::convert::Ramp;
+use crate::grid::{Cell, Rgb};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tint {
+    /// The source color as averaged.
+    Source,
+    /// Source hue, value lifted so dim glyphs stay readable.
+    Vivid,
+    /// Source color mixed toward grey by `1 - saturation`, then lifted.
+    Muted { saturation: f32 },
+    /// Two-tone ramp from `dark` to `light` by level; the source color is ignored.
+    Duo { dark: Rgb, light: Rgb },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ink {
+    pub ramp: Ramp,
+    /// Levels below this draw nothing.
+    pub threshold: f32,
+    /// Applied after the threshold: values above 1 darken mid tones.
+    pub gamma: f32,
+    pub tint: Tint,
+    /// 0..=1: bright cells flicker their glyph, like light on water.
+    pub shimmer: f32,
+}
+
+impl Default for Ink {
+    fn default() -> Self {
+        Self { ramp: Ramp::default(), threshold: 0.0, gamma: 1.0, tint: Tint::Vivid, shimmer: 0.0 }
+    }
+}
+
+pub const PRESETS: [&str; 5] = ["classic", "snow", "gold", "river", "sea"];
+
+impl Ink {
+    pub fn preset(name: &str) -> Option<Self> {
+        let ink = match name.to_ascii_lowercase().as_str() {
+            "classic" => Self::default(),
+            "snow" => Self {
+                ramp: Ramp::new(" .:-=+*%8#@"),
+                threshold: 0.2,
+                gamma: 1.5,
+                tint: Tint::Duo { dark: Rgb(70, 82, 100), light: Rgb(236, 242, 255) },
+                shimmer: 0.1,
+            },
+            "gold" => Self {
+                ramp: Ramp::new(" .,:;+*ox%O@"),
+                threshold: 0.16,
+                gamma: 1.3,
+                tint: Tint::Duo { dark: Rgb(110, 70, 12), light: Rgb(255, 214, 120) },
+                shimmer: 0.35,
+            },
+            "river" => Self {
+                ramp: Ramp::new(" .:-=+xoO0@"),
+                threshold: 0.1,
+                gamma: 1.25,
+                tint: Tint::Muted { saturation: 0.55 },
+                shimmer: 0.5,
+            },
+            "sea" => Self {
+                ramp: Ramp::new(" .:~+ox08@"),
+                threshold: 0.14,
+                gamma: 1.4,
+                tint: Tint::Duo { dark: Rgb(24, 64, 74), light: Rgb(180, 245, 232) },
+                shimmer: 0.2,
+            },
+            _ => return None,
+        };
+        Some(ink)
+    }
+
+    /// True when the output changes with time even if the source does not.
+    pub fn animates(&self) -> bool {
+        self.shimmer > 0.0
+    }
+
+    /// The glyph and color for `cell`. `seed` and `t` drive the shimmer.
+    pub fn ink(&self, cell: &Cell, seed: u32, t: f32) -> (u8, Rgb) {
+        let span = (1.0 - self.threshold).max(1e-3);
+        let mut level = ((cell.level - self.threshold) / span).max(0.0).powf(self.gamma.max(0.05));
+        if level <= 0.0 {
+            return (b' ', Rgb::default());
+        }
+        if self.shimmer > 0.0 && level > 0.45 {
+            // A new random offset about 8 times a second, per cell.
+            let tick = (t * 8.0) as u32;
+            let r = hash(seed ^ tick.wrapping_mul(0x9e37_79b9));
+            level = (level + (r - 0.5) * 0.4 * self.shimmer * level).clamp(0.0, 1.0);
+        }
+        // Never draw a space for a lit cell: the first glyph after the space is the minimum.
+        let ch = match self.ramp.glyph(level) {
+            b' ' => self.ramp.glyphs().get(1).copied().unwrap_or(b'.'),
+            c => c,
+        };
+        (ch, self.color(cell.color, level))
+    }
+
+    fn color(&self, src: Rgb, level: f32) -> Rgb {
+        match self.tint {
+            Tint::Source => src,
+            Tint::Vivid => lift(src),
+            Tint::Muted { saturation } => {
+                let l = (src.luma() * 255.0) as u8;
+                lift(Rgb(l, l, l).lerp(src, saturation))
+            }
+            Tint::Duo { dark, light } => dark.lerp(light, level),
+        }
+    }
+}
+
+/// Lifts value to 0.35..1 and keeps hue.
+pub fn lift(c: Rgb) -> Rgb {
+    let max = c.0.max(c.1).max(c.2);
+    if max == 0 {
+        return Rgb(60, 60, 60);
+    }
+    let target = 0.35 + 0.65 * max as f32 / 255.0;
+    c.scale(target * 255.0 / max as f32)
+}
+
+/// Integer hash to 0..1 (lowbias32).
+pub fn hash(mut x: u32) -> f32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(level: f32) -> Cell {
+        Cell { level, color: Rgb(200, 100, 50) }
+    }
+
+    #[test]
+    fn every_preset_parses_and_dark_cells_stay_empty() {
+        for name in PRESETS {
+            let ink = Ink::preset(name).unwrap();
+            if ink.threshold > 0.0 {
+                assert_eq!(ink.ink(&cell(ink.threshold * 0.5), 1, 0.0).0, b' ', "{name}");
+            }
+            assert_ne!(ink.ink(&cell(1.0), 1, 0.0).0, b' ', "{name} draws light");
+        }
+        assert!(Ink::preset("nope").is_none());
+    }
+
+    #[test]
+    fn a_dim_lit_cell_never_becomes_a_space() {
+        let ink = Ink::preset("snow").unwrap();
+        assert_eq!(ink.ink(&cell(0.21), 1, 0.0).0, b'.');
+    }
+
+    #[test]
+    fn duo_tint_follows_level_not_source() {
+        let ink = Ink { tint: Tint::Duo { dark: Rgb(0, 0, 0), light: Rgb(200, 200, 200) }, ..Ink::default() };
+        assert_eq!(ink.ink(&cell(1.0), 0, 0.0).1, Rgb(200, 200, 200));
+    }
+
+    #[test]
+    fn shimmer_changes_bright_glyphs_over_time() {
+        let ink = Ink { shimmer: 1.0, ..Ink::default() };
+        let frames: std::collections::HashSet<u8> = (0..40).map(|i| ink.ink(&cell(0.7), 7, i as f32 / 8.0).0).collect();
+        assert!(frames.len() > 1);
+    }
+}

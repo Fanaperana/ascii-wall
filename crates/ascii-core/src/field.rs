@@ -53,6 +53,8 @@ pub struct Field {
     glow: Vec<f32>,
     pointer: Option<Pointer>,
     ripples: Vec<Ripple>,
+    /// One-frame pushes from scripts: point, radius, strength (1 = like the cursor).
+    pushes: Vec<(Pointer, f32, f32)>,
     /// True while any glyph is away from home or a ripple runs: the frame must redraw.
     active: bool,
 }
@@ -76,6 +78,7 @@ impl Field {
             glow: vec![0.0; n],
             pointer: None,
             ripples: Vec::new(),
+            pushes: Vec::new(),
             active: false,
         }
     }
@@ -96,6 +99,13 @@ impl Field {
             self.ripples.remove(0);
         }
         self.ripples.push(Ripple { at, age: 0.0 });
+    }
+
+    /// Pushes glyphs away from `at` during the next step only.
+    pub fn push(&mut self, at: Pointer, radius: f32, strength: f32) {
+        if self.pushes.len() < 64 {
+            self.pushes.push((at, radius.clamp(0.0, 200.0), strength.clamp(-4.0, 4.0)));
+        }
     }
 
     /// Glyph offset from its home, in cells.
@@ -123,16 +133,17 @@ impl Field {
                 let (cx, cy) = (col as f32 + 0.5, row as f32 + 0.5);
                 let mut force = [0.0f32; 2];
                 let mut glow = 0.0f32;
-                if let Some(p) = self.pointer {
+                let cursor = self.pointer.map(|p| (p, t.radius, 1.0));
+                for (p, radius, strength) in cursor.into_iter().chain(self.pushes.iter().copied()) {
                     let (dx, dy) = (cx - p.col, (cy - p.row) * self.aspect);
                     let d = (dx * dx + dy * dy).sqrt();
-                    if d < t.radius {
-                        let k = 1.0 - d / t.radius;
-                        let k2 = k * k;
+                    if d < radius {
+                        let k = 1.0 - d / radius;
+                        let k2 = k * k * strength;
                         let inv = 1.0 / d.max(0.3);
                         force[0] += dx * inv * t.push * k2;
                         force[1] += dy * inv * t.push * k2 / self.aspect;
-                        glow = glow.max(k2 * 0.6);
+                        glow = glow.max(k2.abs() * 0.6);
                     }
                 }
                 for r in &self.ripples {
@@ -169,6 +180,7 @@ impl Field {
                 }
             }
         }
+        self.pushes.clear();
         self.active = moving;
     }
 }
