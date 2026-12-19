@@ -1,5 +1,5 @@
 //! The tone pipeline shared by every render mode: source level → brightness, contrast and
-//! vignette → tone curve → noise field → background dots and inverse. Also the edge map
+//! vignette → tone curve → background dot floor → noise field → inverse. Also the edge map
 //! that Dot Cross draws its crosses from.
 
 use crate::grid::GridSize;

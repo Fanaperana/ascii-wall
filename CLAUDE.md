@@ -21,7 +21,7 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
   `BLOCK_CAP` of the cell's own glyph, then eased so neighbors differ by at most `MAX_STEP`.
 - `crates/ascii-core`: `knobs::set` is the one entry point for look settings by name; `look.toml`
   (`ascii-wall/src/lookfile.rs`), `--set` and mod styles all go through it. `tone::Toner` is the
-  tone pipeline for every mode (grade → tone curve → noise field → bg/inverse dither) and the
+  tone pipeline for every mode (grade → tone curve → bg dither floor → noise field → inverse) and the
   Dot Cross edge map; `noise` is a Perlin field that flows one way and adds to the tone (so it shows on black too).
 - `crates/ascii-core`: also ink styles (`style`), particles, frame pacing (`pacing`), and the draw-command
   overlay (`draw`) that mods write into.
