@@ -154,7 +154,7 @@ fn every_bundled_mod_loads_and_runs_cleanly() {
         assert!(m.error().is_none(), "{}: {:?}", path.display(), m.error());
         seen += 1;
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 9);
 }
 
 #[test]

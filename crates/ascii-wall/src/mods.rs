@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 /// Bundled mods: written into the folder when missing, never over a user's edit.
-const BUNDLED: [(&str, &str); 9] = [
+const BUNDLED: [(&str, &str); 10] = [
     ("snow.lua", include_str!("../../../mods/snow.lua")),
     ("gold.js", include_str!("../../../mods/gold.js")),
     ("river.lua", include_str!("../../../mods/river.lua")),
@@ -12,8 +12,12 @@ const BUNDLED: [(&str, &str); 9] = [
     ("magnet.js", include_str!("../../../mods/magnet.js")),
     ("nightcity.lua", include_str!("../../../mods/nightcity.lua")),
     ("moonpeak.js", include_str!("../../../mods/moonpeak.js")),
+    ("aurora.lua", include_str!("../../../mods/aurora.lua")),
     ("README.md", include_str!("../../../mods/README.md")),
 ];
+
+/// Media the bundled mods use. Written only when missing, like the scripts.
+const BUNDLED_MEDIA: [(&str, &[u8]); 1] = [("aurora.mp4", include_bytes!("../../../mods/aurora.mp4"))];
 
 pub fn dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ascii-wall").join("mods"))
@@ -30,10 +34,11 @@ pub fn seed() {
         eprintln!("cannot create {}: {e}", dir.display());
         return;
     }
-    for (name, text) in BUNDLED {
+    let files = BUNDLED.iter().map(|(n, t)| (*n, t.as_bytes())).chain(BUNDLED_MEDIA);
+    for (name, bytes) in files {
         let path = dir.join(name);
         if !path.exists()
-            && let Err(e) = std::fs::write(&path, text)
+            && let Err(e) = std::fs::write(&path, bytes)
         {
             eprintln!("cannot write {}: {e}", path.display());
         }

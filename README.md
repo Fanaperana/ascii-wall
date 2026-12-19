@@ -24,7 +24,7 @@
 ## Features
 
 - **Lives behind your desktop icons.** Your icons, shortcuts and right-click menu keep working.
-- **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII.
+- **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII. A sample clip, `aurora.mp4`, comes with the app.
 - **Reacts to you.** Characters bend away from the cursor, and a click sends a ripple.
 - **Ink styles:** `classic`, `snow`, `gold`, `river` and `sea`. Add particles: `snow`, `sparkle` or `dust`.
 - **Mods in Lua or JavaScript.** One file is one wallpaper. Save the file and the wallpaper reloads in less than a second.
@@ -39,7 +39,7 @@
   </tr>
   <tr>
     <td width="50%"><img src="docs/orbits.png" alt="orbits mod: colored rings orbit the screen center"><br><sub><code>orbits.lua</code>: a custom shape. Rings follow the mouse, and a click drops a planet.</sub></td>
-    <td width="50%"><img src="docs/nightcity.png" alt="nightcity mod as a still image"><br><sub><code>nightcity.lua</code> as a still image, at 1920x1080.</sub></td>
+    <td width="50%"><img src="docs/aurora.gif" alt="aurora mod: a video of northern lights over snowy peaks, drawn as ASCII"><br><sub><code>aurora.lua</code>: a real MP4 turned into ASCII. The northern lights move over snowy peaks and a lake.</sub></td>
   </tr>
 </table>
 
@@ -65,6 +65,22 @@ cargo run --release -p ascii-wall -- plasma
 
 Use the tray icon to choose a mod, an effect or a file, to pause, or to quit.
 The next start shows the last source you used.
+
+### Your own video
+
+Any MP4 works. For the best look, use a clip with bright subjects on a dark background,
+because dark areas become empty space. Loop-friendly clips of 10–30 seconds work best:
+
+```powershell
+cargo run --release -p ascii-wall -- C:\Videos\clip.mp4 --style river --particles sparkle
+```
+
+The bundled `aurora.mp4` is original and MIT-licensed. [`tools/aurora.py`](tools/aurora.py)
+renders it, so you can change it and render it again:
+
+```powershell
+uv run --no-project --with numpy --with imageio-ffmpeg python tools/aurora.py mods/aurora.mp4
+```
 
 ## Make your own wallpaper
 
