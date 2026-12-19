@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ascii-core", "crates/ascii-wall"]
+members = ["crates/ascii-core", "crates/ascii-script", "crates/ascii-wall"]
 
 [workspace.package]
 edition = "2024"

@@ -1,0 +1,11 @@
+[package]
+name = "ascii-script"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+ascii-core = { workspace = true }
+thiserror = "2"
+mlua = { version = "0.10", features = ["lua54", "vendored"] }
+rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "d8452f85de5887ea20a6bed4a20c79f641682170" }
