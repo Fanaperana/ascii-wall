@@ -16,7 +16,7 @@ mode = "dotcross"
 # Dither: none | bayer | floyd-steinberg
 dither = "floyd-steinberg"
 dither_strength = 1.05   # 0..2
-bg_dither = 0.05         # 0..1: sparse dots in dark areas
+bg_dither = 0.2          # 0..1: sparse dots in dark areas
 inverse_dither = 0.0     # 0..1
 
 brightness = -0.2        # -1..1
@@ -29,10 +29,10 @@ glow = 0.0               # 0..1: soft cell-sized blocks around shapes (tiles at 
 backdrop = 0.0           # 0..1: smooth block behind each glyph
 
 # Noise field: moves a still picture.
-noise = 0.55             # 0..1, 0 is off
+noise = 0.45             # 0..1, 0 is off
 noise_direction = "down" # up | down | left | right | up-left | up-right | down-left | down-right
-noise_scale = 58         # feature size, in cells
-noise_speed = 0.4        # 0..20
+noise_scale = 24         # feature size, in cells
+noise_speed = 0.5        # 0..20
 
 # Mouse: push | attract | off
 mouse = "push"
@@ -179,7 +179,7 @@ mod tests {
         assert!(apply(&mut ink, &entries).is_empty());
         assert_eq!((ink.render.mode, ink.render.dither), (Mode::DotCross, Dither::Diffuse));
         assert_eq!(ink.tint, Tint::Muted { saturation: 0.0 });
-        assert_eq!(ink.noise.strength, 0.55);
+        assert_eq!(ink.noise.strength, 0.45);
         assert_eq!(font_size(&entries), Some(12.0));
     }
 
