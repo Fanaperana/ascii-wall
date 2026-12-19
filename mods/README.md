@@ -39,6 +39,9 @@ Colors are `"#rrggbb"` or `{r, g, b}`. Levels are 0..1 (how bright and dense a c
 - `wall.line(x0, y0, x1, y1, {level, color})`
 - `wall.rect(x, y, w, h, {level, color, fill})`
 - `wall.text(x, y, "text", {color})`
+- `wall.columns(x, tops, bottoms, {level, color})`: fills column `x + i` from row
+  `tops[i]` to row `bottoms[i]`. One call draws a whole mountain range, skyline or lake,
+  so use it for terrain instead of one line per column.
 - `wall.shade(cols, rows, function(u, v) return level end, {color})`: a coarse grid
   stretched over the screen. Keep it small (for example 96 x 32).
 - `wall.push(x, y, radius, strength)`: bends characters; a negative strength pulls.
@@ -47,6 +50,21 @@ Colors are `"#rrggbb"` or `{r, g, b}`. Levels are 0..1 (how bright and dense a c
 
 In JavaScript, get the API with `const wall = require("./wall");` and export the hooks
 with `module.exports = { setup, frame, move, click }`.
+
+## Layers: the brighter mark wins
+
+Shapes do not cover each other in drawing order: in each cell the mark with the higher
+level wins. Text always wins. To put a dark hill in front of a bright moon, draw only the
+visible part of each layer, as `nightcity.lua` and `moonpeak.js` do: they keep the top
+row of the land for each column and draw the moon only above it.
+
+## Make a GIF of your mod
+
+```powershell
+ascii-wall YOURMOD --render demo.gif --size 1280x720 --seconds 6 --click 640,250
+```
+
+The pointer sweeps across the screen and clicks once halfway.
 
 ## Limits
 

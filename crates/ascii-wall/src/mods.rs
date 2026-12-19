@@ -3,13 +3,15 @@
 use std::path::PathBuf;
 
 /// Bundled mods: written into the folder when missing, never over a user's edit.
-const BUNDLED: [(&str, &str); 7] = [
+const BUNDLED: [(&str, &str); 9] = [
     ("snow.lua", include_str!("../../../mods/snow.lua")),
     ("gold.js", include_str!("../../../mods/gold.js")),
     ("river.lua", include_str!("../../../mods/river.lua")),
     ("sea.js", include_str!("../../../mods/sea.js")),
     ("orbits.lua", include_str!("../../../mods/orbits.lua")),
     ("magnet.js", include_str!("../../../mods/magnet.js")),
+    ("nightcity.lua", include_str!("../../../mods/nightcity.lua")),
+    ("moonpeak.js", include_str!("../../../mods/moonpeak.js")),
     ("README.md", include_str!("../../../mods/README.md")),
 ];
 

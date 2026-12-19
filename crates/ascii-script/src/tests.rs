@@ -154,5 +154,28 @@ fn every_bundled_mod_loads_and_runs_cleanly() {
         assert!(m.error().is_none(), "{}: {:?}", path.display(), m.error());
         seen += 1;
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 8);
+}
+
+#[test]
+fn columns_work_from_both_languages() {
+    let d = dir("columns");
+    let lua =
+        write(&d, "c.lua", "function frame(e) wall.columns(2, {1, 3}, {2, 3}, {level = 0.5, color = '#102030'}) end");
+    let js = write(
+        &d,
+        "c.js",
+        "const wall = require('./wall'); module.exports = { frame() { wall.columns(2, [1, 3], [2, 3], { level: 0.5, color: '#102030' }); } };",
+    );
+    for path in [lua, js] {
+        let (mut m, _) = Mod::load(&path, 10, 10).unwrap();
+        let cmds = m.frame(frame());
+        assert!(
+            matches!(&cmds[..], [Cmd::Columns { x, tops, bottoms, level, color: Some(ascii_core::Rgb(16, 32, 48)) }]
+                if *x == 2.0 && tops == &vec![1.0, 3.0] && bottoms == &vec![2.0, 3.0] && *level == 0.5),
+            "{}: {cmds:?} {:?}",
+            path.display(),
+            m.error()
+        );
+    }
 }

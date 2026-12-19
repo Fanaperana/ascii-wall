@@ -30,6 +30,15 @@ pub enum Cmd {
         color: Option<Rgb>,
         fill: bool,
     },
+    /// Fills column `x + i` from row `tops[i]` to row `bottoms[i]` (inclusive) for each i:
+    /// one command for a whole terrain band, skyline or water area.
+    Columns {
+        x: f32,
+        tops: Vec<f32>,
+        bottoms: Vec<f32>,
+        level: f32,
+        color: Option<Rgb>,
+    },
     /// Literal characters, drawn as they are (not through the ramp).
     Text {
         x: f32,
@@ -146,6 +155,21 @@ impl Overlay {
                     }
                 }
             }
+            Cmd::Columns { x, tops, bottoms, level, color } => {
+                let x0 = x.floor() as i64;
+                for (i, (top, bottom)) in tops.iter().zip(bottoms).enumerate() {
+                    if !top.is_finite() || !bottom.is_finite() {
+                        continue;
+                    }
+                    let (r0, r1) = (top.floor().max(0.0), bottom.floor().min(self.size.rows as f32 - 1.0));
+                    if r0 > r1 {
+                        continue;
+                    }
+                    for row in r0 as i64..=r1 as i64 {
+                        self.put(x0 + i as i64, row, Mark { level: *level, color: *color, ch: 0 });
+                    }
+                }
+            }
             Cmd::Text { x, y, text, color } => {
                 let (mut col, row) = (x.floor() as i64, y.floor() as i64);
                 for b in text.bytes().filter(|b| (0x20..0x7f).contains(b)) {
@@ -201,6 +225,21 @@ mod tests {
         assert!((18..=34).contains(&n), "{n} cells");
         o.apply(&Cmd::Circle { x: 0.0, y: 0.0, r: 50.0, level: 1.0, color: None, fill: true });
         assert_eq!(lit(&o), SIZE.len(), "off-grid parts are clipped, no panic");
+    }
+
+    #[test]
+    fn columns_fill_each_band_and_skip_empty_or_bad_ones() {
+        let mut o = Overlay::new(SIZE);
+        o.apply(&Cmd::Columns {
+            x: 2.0,
+            tops: vec![1.0, 3.0, 5.0, f32::NAN, -10.0],
+            bottoms: vec![2.0, 3.0, 4.0, 6.0, 1000.0],
+            level: 0.5,
+            color: None,
+        });
+        // 2 + 1 + 0 (bottom above top) + 0 (NaN) + every row of the last column.
+        assert_eq!(lit(&o), 3 + SIZE.rows as usize);
+        assert_eq!(o.get(20 + 2).level, 0.5);
     }
 
     #[test]

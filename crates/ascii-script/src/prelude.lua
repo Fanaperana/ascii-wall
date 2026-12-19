@@ -9,6 +9,9 @@ function wall.circle(x, y, r, o) o = opt(o); add({"circle", x, y, r, o.level or 
 function wall.line(x0, y0, x1, y1, o) o = opt(o); add({"line", x0, y0, x1, y1, o.level or 1, o.color}) end
 function wall.rect(x, y, w, h, o) o = opt(o); add({"rect", x, y, w, h, o.level or 1, o.color, o.fill ~= false}) end
 function wall.text(x, y, s, o) o = opt(o); add({"text", x, y, tostring(s), o.color}) end
+-- Fills column x + i - 1 from row tops[i] to row bottoms[i] for each i: one call for a
+-- whole terrain band, skyline or water area.
+function wall.columns(x, tops, bottoms, o) o = opt(o); add({"columns", x, tops, bottoms, o.level or 1, o.color}) end
 function wall.push(x, y, r, strength) add({"push", x, y, r, strength or 1}) end
 function wall.ripple(x, y) add({"ripple", x, y}) end
 function wall.burst(x, y, n) add({"burst", x, y, n or 24}) end

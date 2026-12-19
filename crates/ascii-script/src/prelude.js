@@ -19,6 +19,9 @@ module.exports = {
   line(x0, y0, x1, y1, o) { o = opt(o); add(["line", x0, y0, x1, y1, lvl(o), col(o)]); },
   rect(x, y, w, h, o) { o = opt(o); add(["rect", x, y, w, h, lvl(o), col(o), o.fill !== false]); },
   text(x, y, s, o) { o = opt(o); add(["text", x, y, String(s), col(o)]); },
+  // Fills column x + i from row tops[i] to row bottoms[i] for each i: one call for a
+  // whole terrain band, skyline or water area.
+  columns(x, tops, bottoms, o) { o = opt(o); add(["columns", x, tops, bottoms, lvl(o), col(o)]); },
   push(x, y, r, strength) { add(["push", x, y, r, strength === undefined ? 1 : strength]); },
   ripple(x, y) { add(["ripple", x, y]); },
   burst(x, y, n) { add(["burst", x, y, n === undefined ? 24 : n]); },

@@ -184,6 +184,19 @@ fn command(v: &Value) -> Result<Cmd, String> {
             }
             Cmd::Shade { cols, rows, levels, color: col(4) }
         }
+        "columns" => {
+            let list = |i: usize| match a.get(i) {
+                Some(Value::List(l)) if l.len() <= 4096 => {
+                    l.iter().map(|v| v.f32().ok_or_else(|| format!("{op}: list {i} must hold numbers"))).collect()
+                }
+                _ => Err(format!("{op}: argument {i} must be a list of at most 4096 numbers")),
+            };
+            let (tops, bottoms): (Vec<f32>, Vec<f32>) = (list(2)?, list(3)?);
+            if tops.len() != bottoms.len() {
+                return Err(format!("{op}: tops and bottoms must have the same length"));
+            }
+            Cmd::Columns { x: n(1)?, tops, bottoms, level: opt_n(4, 1.0), color: col(5) }
+        }
         "push" => Cmd::Push { x: n(1)?, y: n(2)?, r: n(3)?, strength: opt_n(4, 1.0) },
         "ripple" => Cmd::Ripple { x: n(1)?, y: n(2)? },
         "burst" => Cmd::Burst { x: n(1)?, y: n(2)?, n: opt_n(3, 24.0).clamp(0.0, 500.0) as u32 },
