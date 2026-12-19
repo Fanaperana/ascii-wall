@@ -17,6 +17,11 @@
 </p>
 
 <p align="center">
+  <img src="docs/hands.gif" alt="Two marble hands reaching for each other, drawn in Dot Cross: dots for tone, crosses on the edges, gold where the bones show. A Perlin noise field flows down over the screen, and the characters bend away from the mouse." width="100%">
+  <br><sub>A photo in the <b>Dot Cross</b> look: a Perlin noise field flows over it, and the characters bend away from the mouse.</sub>
+</p>
+
+<p align="center">
   <img src="docs/nightcity.gif" alt="nightcity mod: a city skyline on a lake under the moon. The view shifts with the mouse, and a click launches a firework." width="100%">
   <br><sub><code>nightcity.lua</code>: the view shifts with your mouse, windows go on and off, and a click launches a firework.</sub>
 </p>
