@@ -24,9 +24,10 @@
 ## Features
 
 - **Lives behind your desktop icons.** Your icons, shortcuts and right-click menu keep working.
-- **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII. A sample clip, `aurora.mp4`, comes with the app.
+- **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII.
 - **Reacts to you.** Characters bend away from the cursor, and a click sends a ripple.
 - **Ink styles:** `classic`, `snow`, `gold`, `river` and `sea`. Add particles: `snow`, `sparkle` or `dust`.
+- **Six night scenes drawn in code**, with no video file: `nightcity`, `moonpeak`, `aurora`, `moonsea`, `desert` and `underwater`. Each one reacts to the mouse in its own way.
 - **Mods in Lua or JavaScript.** One file is one wallpaper. Save the file and the wallpaper reloads in less than a second.
 - **Light on your PC.** It runs in Windows efficiency mode and stops drawing when a window covers the desktop. It also slows down when your apps need the CPU.
 
@@ -39,7 +40,15 @@
   </tr>
   <tr>
     <td width="50%"><img src="docs/orbits.png" alt="orbits mod: colored rings orbit the screen center"><br><sub><code>orbits.lua</code>: a custom shape. Rings follow the mouse, and a click drops a planet.</sub></td>
-    <td width="50%"><img src="docs/aurora.gif" alt="aurora mod: a video of northern lights over snowy peaks, drawn as ASCII"><br><sub><code>aurora.lua</code>: a real MP4 turned into ASCII. The northern lights move over snowy peaks and a lake.</sub></td>
+    <td width="50%"><img src="docs/aurora.gif" alt="aurora mod: northern lights over snowy peaks, mirrored in a lake"><br><sub><code>aurora.lua</code>: northern lights over snowy peaks, mirrored in a lake. The curtains lean toward the cursor, and a click sends a pulse of light along them.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/moonsea.gif" alt="moonsea mod: a full moon over the sea, with a light path and surf"><br><sub><code>moonsea.lua</code>: a full moon over the sea. The cursor catches moonlight on the water; a click drops a stone or sends a shooting star.</sub></td>
+    <td width="50%"><img src="docs/desert.gif" alt="desert mod: dunes under the Milky Way"><br><sub><code>desert.js</code>: dunes under the Milky Way. Sand blows off the crests, the wind follows the cursor, and a click sends a shooting star.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/underwater.gif" alt="underwater mod: light rays, jellyfish, bubbles and kelp"><br><sub><code>underwater.js</code>: light rays, jellyfish that swim away from the cursor, and kelp. Bubbles trail the cursor, and a click releases a burst.</sub></td>
+    <td width="50%"></td>
   </tr>
 </table>
 
@@ -75,12 +84,8 @@ because dark areas become empty space. Loop-friendly clips of 10–30 seconds wo
 cargo run --release -p ascii-wall -- C:\Videos\clip.mp4 --style river --particles sparkle
 ```
 
-The bundled `aurora.mp4` is original and MIT-licensed. [`tools/aurora.py`](tools/aurora.py)
-renders it, so you can change it and render it again:
-
-```powershell
-uv run --no-project --with numpy --with imageio-ffmpeg python tools/aurora.py mods/aurora.mp4
-```
+Only use a video that you have the right to use. A stock clip needs a license, and its
+free preview has a watermark that also shows in the ASCII.
 
 ## Make your own wallpaper
 
