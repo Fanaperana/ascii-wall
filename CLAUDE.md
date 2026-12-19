@@ -7,6 +7,7 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
 - `cargo run --release -p ascii-wall -- plasma` — run as the wallpaper. First build of Rune takes ~14 min.
 - `cargo run --release -p ascii-wall -- <source> --render out.png --size 2560x1600 --seconds 1 --click 640,360`
   — headless render to PNG; use it to check visual changes (screenshot tools cannot see the desktop layer).
+  A `.gif` path records an animated demo (pointer sweep plus one click) for the README.
 - `cargo clippy --workspace --all-targets` and `cargo fmt --all` before a commit.
 
 ## Architecture

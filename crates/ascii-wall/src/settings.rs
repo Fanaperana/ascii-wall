@@ -13,7 +13,7 @@ pub struct Settings {
     pub ink: Ink,
     pub particles: Option<ParticleSpec>,
     pub windowed: bool,
-    /// Headless: write this PNG after `seconds` and exit, with no window.
+    /// Headless: write this PNG (last frame) or GIF (animated demo) and exit, with no window.
     pub render: Option<PathBuf>,
     pub seconds: f32,
     /// Headless: click at this screen point halfway through.
@@ -32,7 +32,8 @@ usage: ascii-wall [SOURCE] [options]
   --natural         draw the source colors as they are
   --classic         use the short ramp \" .:-=+*#%@\"
   --windowed        do not attach to the desktop (debug)
-  --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH";
+  --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH
+  --render OUT.gif  record an animated demo: the pointer sweeps and clicks once";
 
 fn saved_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ascii-wall").join("last-source.txt"))
