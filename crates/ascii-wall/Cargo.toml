@@ -9,6 +9,7 @@ rune = { workspace = true }
 anyhow = "1"
 thiserror = "2"
 ascii-core = { workspace = true }
+ascii-script = { path = "../ascii-script" }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 

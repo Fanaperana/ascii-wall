@@ -3,3 +3,6 @@
 - Trim glyph coverage boxes in the atlas to cut raster time further (~half the pixels are empty).
 - Use ByteFrameDelta dirty rects for stills and clips to upload only changed rows.
 - Long videos: stream frames instead of capping at 30 s in memory.
+- Mod API: let a mod read the source image's cells (for example to make particles follow edges).
+- Tray: show the current mod's error and a "Reload" item.
+- TypeScript mods (PsychoScript supports TS sources).

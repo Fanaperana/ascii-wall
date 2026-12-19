@@ -12,12 +12,22 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
 ## Architecture
 - `crates/ascii-core`: all logic, no UI and no OS calls. Image→grid (`convert`), effects, pointer physics
   (`field`), composition (`scene`), glyph raster (`raster`).
+- `crates/ascii-core`: also ink styles (`style`), particles, frame pacing (`pacing`), and the draw-command
+  overlay (`draw`) that mods write into.
+- `crates/ascii-script`: mod hosts. Lua 5.4 (mlua, vendored) and JavaScript (Rune's PsychoScript) share one
+  `wall` API (`prelude.lua`, `prelude.js`) that returns plain command lists; `decode` turns them into `Cmd`s.
+- `mods/`: bundled mods, compiled into the binary and copied to `%APPDATA%\ascii-wall\mods` when missing.
 - `crates/ascii-wall`: Windows binary. `engine` thread steps the scene and draws into a `rune::Pixels`;
   Rune only presents it. `desktop` reparents the window behind the icons; `hook` reads the mouse globally.
-- Dependencies point one way: ascii-wall → ascii-core → (fontdue, thiserror).
+- Dependencies point one way: ascii-wall → ascii-script → ascii-core → (fontdue, thiserror).
 
 ## Invariants
 - Desktop layering on 24H2+: Progman children in z-order are SHELLDLL_DefView, our window, WorkerW.
   Pre-24H2: our window is a child of the top-level WorkerW. Check with EnumChildWindows if it breaks.
 - A still scene must not redraw while the pointer field rests (`Scene::step` returns false): idle CPU ≈ 0.
 - Raster is single-threaded on purpose: thread pools raised total CPU (measured 0.86 vs 0.57 cores).
+- Mods are untrusted: no io/os/package/load in Lua, no fs in JS, a time limit per hook, bad commands are
+  skipped and reported, never a panic. A broken reload keeps the last good mod running.
+- Low impact: the process runs in efficiency mode (EcoQoS, idle priority) and the engine thread in
+  background mode; `Pacer` drops the frame rate at once when system CPU is high and recovers slowly.
+- Every bundled mod must pass `every_bundled_mod_loads_and_runs_cleanly`.

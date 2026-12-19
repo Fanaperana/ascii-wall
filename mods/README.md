@@ -1,0 +1,54 @@
+# ascii-wall mods
+
+A mod is one `.lua` or `.js` file in this folder. Pick it from the tray menu (Mods), or run
+`ascii-wall NAME`. Save the file and the wallpaper reloads it within a second. If the new
+version has an error, the error shows in red on the bottom row and the last good version
+keeps running.
+
+## Hooks
+
+All hooks are optional.
+
+| Hook | Called | Argument |
+|---|---|---|
+| `setup(e)` | once, and after each reload | `{cols, rows}`; return the config below |
+| `frame(e)` | every frame | `{t, dt, cols, rows, mouse}`; `mouse` is `{x, y}` or nil |
+| `move(e)` | when the mouse moves over the desktop | `{x, y, t}` |
+| `click(e)` | on a click on the desktop | `{x, y, t}` |
+
+Coordinates are character cells: `x` is the column, `y` is the row. Cells are about twice
+as tall as wide; `circle` corrects for that.
+
+## Config (return value of `setup`)
+
+- `source`: `"plasma"`, `"rain"`, `"flow"`, `"none"`, or an image, GIF or video file name
+  relative to the mod file.
+- `style`: `"classic"`, `"snow"`, `"gold"`, `"river"`, `"sea"`, or a table with `preset`,
+  `ramp` (dark to light characters), `threshold` (0..1: darker is empty), `gamma`,
+  `shimmer` (0..1), `tint` (`"source"`, `"vivid"`, `{muted = 0.5}` or `{dark, light}`).
+- `particles`: `"snow"`, `"sparkle"`, `"dust"`, or a table with `kind`, `count`, `color`,
+  `glyphs`, `speed`.
+- `reactions`: `false` turns off the built-in mouse bend and click ripple.
+- `fps`: frame rate for this mod (the wallpaper still slows down when the PC is busy).
+
+## Drawing (`wall.*`)
+
+Colors are `"#rrggbb"` or `{r, g, b}`. Levels are 0..1 (how bright and dense a character is).
+
+- `wall.circle(x, y, r, {level, color, fill})`
+- `wall.line(x0, y0, x1, y1, {level, color})`
+- `wall.rect(x, y, w, h, {level, color, fill})`
+- `wall.text(x, y, "text", {color})`
+- `wall.shade(cols, rows, function(u, v) return level end, {color})`: a coarse grid
+  stretched over the screen. Keep it small (for example 96 x 32).
+- `wall.push(x, y, radius, strength)`: bends characters; a negative strength pulls.
+- `wall.ripple(x, y)`, `wall.burst(x, y, n)`
+- `wall.noise(x, y, z)`: smooth noise in -1..1.
+
+In JavaScript, get the API with `const wall = require("./wall");` and export the hooks
+with `module.exports = { setup, frame, move, click }`.
+
+## Limits
+
+Mods cannot read or write files, use the network, or start programs. A hook that runs too
+long is stopped and its error is shown.

@@ -2,15 +2,16 @@
 
 use crate::sources::Input;
 use anyhow::{Context, Result, bail};
-use ascii_core::{ColorMode, EffectKind, Ramp};
+use ascii_core::{EffectKind, Ink, ParticleKind, ParticleSpec, Ramp, Tint};
 use std::path::PathBuf;
 
 pub struct Settings {
     pub input: Input,
     pub font_size: f32,
     pub fps: u32,
-    pub colors: ColorMode,
-    pub ramp: Ramp,
+    /// Style for images, video and effects. A mod sets its own.
+    pub ink: Ink,
+    pub particles: Option<ParticleSpec>,
     pub windowed: bool,
     /// Headless: write this PNG after `seconds` and exit, with no window.
     pub render: Option<PathBuf>,
@@ -22,10 +23,13 @@ pub struct Settings {
 
 pub const USAGE: &str = "\
 usage: ascii-wall [SOURCE] [options]
-  SOURCE            plasma | rain | flow | an image, GIF or video file (default: last used)
+  SOURCE            plasma | rain | flow | an image, GIF or video file | a .lua/.js mod
+                    or a mod name from the mods folder (default: last used)
+  --style NAME      classic | snow | gold | river | sea (default classic)
+  --particles KIND  snow | sparkle | dust
   --font-size N     glyph size in points (default 14)
   --fps N           frames per second, 1-120 (default 30)
-  --natural         draw the source colors as they are (default: vivid)
+  --natural         draw the source colors as they are
   --classic         use the short ramp \" .:-=+*#%@\"
   --windowed        do not attach to the desktop (debug)
   --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH";
@@ -38,7 +42,7 @@ pub fn save_last(input: &Input) {
     let Some(path) = saved_path() else { return };
     let text = match input {
         Input::Effect(k) => k.name().to_string(),
-        Input::Image(p) | Input::Gif(p) | Input::Video(p) => p.to_string_lossy().into_owned(),
+        Input::Image(p) | Input::Gif(p) | Input::Video(p) | Input::Mod(p) => p.to_string_lossy().into_owned(),
     };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -61,8 +65,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         input: Input::Effect(EffectKind::Plasma),
         font_size: 14.0,
         fps: 30,
-        colors: ColorMode::Vivid,
-        ramp: Ramp::default(),
+        ink: Ink::default(),
+        particles: None,
         windowed: false,
         render: None,
         seconds: 1.0,
@@ -77,8 +81,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
             "-h" | "--help" => bail!("{USAGE}"),
             "--font-size" => s.font_size = val()?.parse::<f32>()?.clamp(4.0, 96.0),
             "--fps" => s.fps = val()?.parse::<u32>()?.clamp(1, 120),
-            "--natural" => s.colors = ColorMode::Natural,
-            "--classic" => s.ramp = Ramp::new(Ramp::CLASSIC),
+            "--natural" => s.ink.tint = Tint::Source,
+            "--classic" => s.ink.ramp = Ramp::new(Ramp::CLASSIC),
+            "--style" => {
+                let name = val()?;
+                s.ink = Ink::preset(&name).with_context(|| format!("unknown style {name}"))?;
+            }
+            "--particles" => {
+                let name = val()?;
+                s.particles = Some(ParticleSpec::new(
+                    ParticleKind::parse(&name).with_context(|| format!("unknown particles {name}"))?,
+                ));
+            }
             "--windowed" => s.windowed = true,
             "--render" => s.render = Some(PathBuf::from(val()?)),
             "--seconds" => s.seconds = val()?.parse::<f32>()?.max(0.0),
@@ -126,6 +140,11 @@ mod tests {
         assert_eq!(s.click, Some((10, 20)));
         assert_eq!(s.size, (800, 600));
         assert_eq!(s.render, Some(PathBuf::from("x.png")));
+        assert_eq!(s.ink.ramp, Ramp::new(Ramp::CLASSIC));
+        let s = parse(args(&["flow", "--style", "gold", "--particles", "snow"])).unwrap();
+        assert_eq!(s.ink.threshold, Ink::preset("gold").unwrap().threshold);
+        assert_eq!(s.particles.map(|p| p.kind), Some(ParticleKind::Snow));
+        assert!(parse(args(&["flow", "--style", "nope"])).is_err());
     }
 
     #[test]

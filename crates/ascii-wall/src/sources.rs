@@ -1,4 +1,5 @@
-//! Loads what the wallpaper shows: an effect name, an image, a GIF, or a video file.
+//! Loads what the wallpaper shows: an effect name, an image, a GIF, a video file, or a
+//! mod script (a `.lua`/`.js` file, or a mod name from the mods folder).
 
 use anyhow::{Context, Result, bail};
 use ascii_core::{EffectKind, RgbaFrame, Source};
@@ -10,6 +11,7 @@ pub enum Input {
     Image(PathBuf),
     Gif(PathBuf),
     Video(PathBuf),
+    Mod(PathBuf),
 }
 
 impl Input {
@@ -19,7 +21,13 @@ impl Input {
         }
         let path = PathBuf::from(arg);
         if !path.is_file() {
-            bail!("{arg} is not an effect ({}) or a file", effect_names());
+            if let Some(found) = crate::mods::find(arg) {
+                return Ok(Self::Mod(found));
+            }
+            bail!("{arg} is not an effect ({}), a mod in {}, or a file", effect_names(), crate::mods::dir_label());
+        }
+        if ascii_script::Mod::is_mod(&path) {
+            return Ok(Self::Mod(path));
         }
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         Ok(match ext.as_str() {
@@ -32,7 +40,7 @@ impl Input {
     pub fn label(&self) -> String {
         match self {
             Self::Effect(k) => k.name().to_string(),
-            Self::Image(p) | Self::Gif(p) | Self::Video(p) => {
+            Self::Image(p) | Self::Gif(p) | Self::Video(p) | Self::Mod(p) => {
                 p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
             }
         }
@@ -50,6 +58,7 @@ pub fn load(input: &Input) -> Result<Source> {
         Input::Image(path) => Ok(Source::Still(image(path)?)),
         Input::Gif(path) => gif(path),
         Input::Video(_) => Ok(Source::Clip(Vec::new())),
+        Input::Mod(p) => bail!("{} is a mod: open it with show::Show", p.display()),
     }
 }
 

@@ -6,7 +6,10 @@
 mod desktop;
 mod engine;
 mod hook;
+mod lowimpact;
+mod mods;
 mod settings;
+mod show;
 mod snapshot;
 mod sources;
 mod tray;
@@ -52,11 +55,12 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    mods::seed();
     let settings = settings::parse(std::env::args().skip(1))?;
     if let Some(out) = settings.render.clone() {
         return snapshot::render(&settings, &atlas(settings.font_size, 1.0)?, &out);
     }
-    settings::save_last(&settings.input);
+    lowimpact::enter_efficiency_mode();
 
     rune::run_windows(move |displays| {
         let display = displays.iter().find(|d| d.primary).or(displays.first()).cloned();
@@ -73,8 +77,8 @@ fn run() -> Result<()> {
                     rect,
                     atlas,
                     fps: settings.fps,
-                    colors: settings.colors,
-                    ramp: settings.ramp.clone(),
+                    ink: settings.ink.clone(),
+                    particles: settings.particles.clone(),
                     windowed: settings.windowed,
                 };
                 let (window_q, hwnd_q) = (window_slot.clone(), hwnd_slot.clone());

@@ -1,4 +1,4 @@
-//! Tray menu: pick an effect or a file, pause, quit. Commands go to the engine thread.
+//! Tray menu: pick a mod, an effect or a file, pause, quit. Commands go to the engine thread.
 
 use crate::engine::Command;
 use crate::sources::Input;
@@ -25,12 +25,22 @@ fn icon() -> TrayIcon {
 }
 
 fn menu(paused: bool) -> Vec<TrayItem> {
+    let mut mods: Vec<TrayItem> = crate::mods::list()
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .map(|n| TrayItem::action(format!("mod:{n}"), n))
+        .collect();
+    if !mods.is_empty() {
+        mods.push(TrayItem::Separator);
+    }
+    mods.push(TrayItem::action("mods-folder", "Open mods folder"));
     vec![
+        TrayItem::submenu("Mods", mods),
         TrayItem::submenu(
             "Effect",
             EffectKind::ALL.iter().map(|k| TrayItem::action(format!("effect:{}", k.name()), k.name())),
         ),
-        TrayItem::action("open", "Open image, GIF or video…"),
+        TrayItem::action("open", "Open image, video or mod…"),
         TrayItem::Separator,
         TrayItem::check("pause", "Pause", paused),
         TrayItem::action("quit", "Quit"),
@@ -42,8 +52,11 @@ fn pick_file(commands: Sender<Command>) {
         let picked = rfd::FileDialog::new()
             .set_title("Choose a wallpaper source")
             .add_filter(
-                "Images and video",
-                &["png", "jpg", "jpeg", "webp", "bmp", "gif", "mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm"],
+                "Images, video and mods",
+                &[
+                    "png", "jpg", "jpeg", "webp", "bmp", "gif", "mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm",
+                    "lua", "js",
+                ],
             )
             .pick_file();
         let Some(path) = picked else { return };
@@ -64,6 +77,15 @@ pub fn start(commands: Sender<Command>) -> Option<Arc<Mutex<Option<Tray>>>> {
     let commands = Mutex::new(commands);
     let spec = TraySpec::new("dev.ascii-wall", "ASCII Wallpaper", icon()).tooltip("ASCII Wallpaper").menu(menu(false));
     let tray = Tray::new(spec, move |event| {
+        if let TrayEvent::MenuOpened = event {
+            // New mod files show up without a restart.
+            if let Ok(guard) = tray_for_cb.lock()
+                && let Some(t) = guard.as_ref()
+            {
+                t.set_menu(menu(paused.load(Ordering::Relaxed)));
+            }
+            return;
+        }
         let TrayEvent::Menu(id) = event else { return };
         let Ok(tx) = commands.lock().map(|c| c.clone()) else { return };
         match id.as_str() {
@@ -80,8 +102,15 @@ pub fn start(commands: Sender<Command>) -> Option<Arc<Mutex<Option<Tray>>>> {
             "quit" => {
                 let _ = tx.send(Command::Quit);
             }
+            "mods-folder" => {
+                if let Some(dir) = crate::mods::dir() {
+                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                }
+            }
             other => {
-                if let Some(kind) = other.strip_prefix("effect:").and_then(EffectKind::parse) {
+                if let (Some(name), Some(dir)) = (other.strip_prefix("mod:"), crate::mods::dir()) {
+                    let _ = tx.send(Command::Show(Input::Mod(dir.join(name))));
+                } else if let Some(kind) = other.strip_prefix("effect:").and_then(EffectKind::parse) {
                     let _ = tx.send(Command::Show(Input::Effect(kind)));
                 }
             }

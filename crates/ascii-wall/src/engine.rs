@@ -1,11 +1,14 @@
-//! The render loop, on its own thread: input → scene step → raster → `Pixels`.
-//! Rune only shows the finished frame, so the UI thread never waits on ASCII work.
+//! The render loop, on its own background-priority thread: input → show tick → raster →
+//! `Pixels`. Rune only presents the finished frame, so the UI thread never waits on ASCII
+//! work, and the pacer slows the loop down whenever the user's apps need the machine.
 
 use crate::hook::{self, MouseEvent};
-use crate::sources::{self, Input};
-use ascii_core::{Atlas, ColorMode, Pointer, Ramp, RgbaFrame, Scene, draw_into};
+use crate::lowimpact::{self, Load};
+use crate::show::{PointerInput, Show};
+use crate::sources::Input;
+use ascii_core::{Atlas, Ink, Pacer, ParticleSpec, Pointer, draw_into};
 use rune::Pixels;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub enum Command {
@@ -19,19 +22,14 @@ pub struct Config {
     pub rect: (i32, i32, i32, i32),
     pub atlas: Atlas,
     pub fps: u32,
-    pub colors: ColorMode,
-    pub ramp: Ramp,
+    pub ink: Ink,
+    pub particles: Option<ParticleSpec>,
     /// Skip the over-desktop and covered-desktop checks (windowed debug mode).
     pub windowed: bool,
 }
 
-struct Loaded {
-    scene: Scene,
-    video: Option<Receiver<(RgbaFrame, f32)>>,
-}
-
-/// How often to check whether a maximized window hides the desktop.
-const VISIBILITY_EVERY: Duration = Duration::from_millis(500);
+/// How often to check whether a maximized window hides the desktop, and to read system load.
+const CHECK_EVERY: Duration = Duration::from_millis(500);
 
 pub fn spawn(
     cfg: Config,
@@ -46,47 +44,36 @@ pub fn spawn(
         .map(|_| ())
 }
 
-fn load(cfg: &Config, input: &Input) -> Option<Loaded> {
+fn open(cfg: &Config, input: &Input) -> Option<Show> {
     let size = cfg.atlas.grid_for(cfg.rect.2 as u32, cfg.rect.3 as u32);
-    let source = match sources::load(input) {
-        Ok(s) => s,
+    match Show::open(input, size, cfg.atlas.aspect(), &cfg.ink, cfg.particles.as_ref()) {
+        Ok(show) => {
+            eprintln!("showing {} on a {}x{} grid", input.label(), size.cols, size.rows);
+            crate::settings::save_last(input);
+            Some(show)
+        }
         Err(e) => {
             eprintln!("{e:#}");
-            return None;
+            None
         }
-    };
-    let scene = Scene::new(source, size, cfg.atlas.aspect(), cfg.ramp.clone(), cfg.colors);
-    let video = match input {
-        Input::Video(path) => {
-            let (tx, rx) = channel();
-            // About 4 source pixels per cell: enough for the area average.
-            let max_size = (size.cols.max(size.rows) * 4).min(1920);
-            if let Err(e) = sources::video::start(path, max_size, tx) {
-                eprintln!("{e:#}");
-                return None;
-            }
-            Some(rx)
-        }
-        _ => None,
-    };
-    eprintln!("showing {} on a {}x{} grid", input.label(), size.cols, size.rows);
-    Some(Loaded { scene, video })
+    }
 }
 
 fn run(cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on_quit: impl FnOnce()) {
+    lowimpact::background_thread();
     let mouse = hook::start();
-    let Some(mut loaded) = load(&cfg, &input).or_else(|| load(&cfg, &Input::Effect(ascii_core::EffectKind::Plasma)))
-    else {
-        return;
-    };
+    let fallback = Input::Effect(ascii_core::EffectKind::Plasma);
+    let Some(mut show) = open(&cfg, &input).or_else(|| open(&cfg, &fallback)) else { return };
     let (w, h) = (cfg.rect.2 as u32, cfg.rect.3 as u32);
     let mut spare: Vec<u8> = Vec::new();
-    let tick = Duration::from_secs_f64(1.0 / cfg.fps.clamp(1, 120) as f64);
     let (cw, ch) = cfg.atlas.cell();
+    let mut pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
+    let mut load = Load::new();
     let mut paused = false;
     let mut visible = true;
-    let mut last_visibility = Instant::now().checked_sub(VISIBILITY_EVERY).unwrap_or_else(Instant::now);
+    let mut last_check = Instant::now().checked_sub(CHECK_EVERY).unwrap_or_else(Instant::now);
     let mut last = Instant::now();
+    let mut work_ms = 0.0f32;
     let mut stats = (0u32, Duration::ZERO, Instant::now());
 
     loop {
@@ -94,8 +81,9 @@ fn run(cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on
         loop {
             match commands.try_recv() {
                 Ok(Command::Show(input)) => {
-                    if let Some(l) = load(&cfg, &input) {
-                        loaded = l;
+                    if let Some(s) = open(&cfg, &input) {
+                        show = s;
+                        pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
                     }
                 }
                 Ok(Command::SetPaused(p)) => paused = p,
@@ -106,19 +94,16 @@ fn run(cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on
                 Err(TryRecvError::Empty) => break,
             }
         }
-        if !cfg.windowed && started - last_visibility >= VISIBILITY_EVERY {
-            visible = hook::desktop_visible(cfg.rect);
-            last_visibility = started;
-        }
-        if let Some(rx) = &loaded.video {
-            // Bounded per tick so a fast decoder never stalls a frame.
-            for _ in 0..8 {
-                let Ok((f, d)) = rx.try_recv() else { break };
-                loaded.scene.push_frame(&f, d);
+        if started - last_check >= CHECK_EVERY {
+            if !cfg.windowed {
+                visible = hook::desktop_visible(cfg.rect);
             }
+            pacer.update(load.sample(), work_ms);
+            last_check = started;
         }
+
+        let mut pointer = PointerInput::default();
         if let Some(rx) = &mouse {
-            let mut pointer = None;
             for e in rx.try_iter() {
                 let (x, y, down) = match e {
                     MouseEvent::Move { x, y } => (x, y, false),
@@ -128,39 +113,43 @@ fn run(cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on
                     x >= cfg.rect.0 && y >= cfg.rect.1 && x < cfg.rect.0 + cfg.rect.2 && y < cfg.rect.1 + cfg.rect.3;
                 let shown = inside && (cfg.windowed || hook::over_desktop(x, y));
                 let p = Pointer { col: (x - cfg.rect.0) as f32 / cw as f32, row: (y - cfg.rect.1) as f32 / ch as f32 };
-                pointer = Some(shown.then_some(p));
+                pointer.moved = Some(shown.then_some(p));
                 if down && shown {
-                    loaded.scene.field_mut().click(p);
+                    pointer.clicks.push(p);
                 }
-            }
-            if let Some(p) = pointer {
-                loaded.scene.field_mut().set_pointer(p);
             }
         }
 
         let now = Instant::now();
         let dt = (now - last).as_secs_f32();
         last = now;
-        if !paused && visible && loaded.scene.step(dt) {
-            let t0 = Instant::now();
+        if paused || !visible {
+            // Keep decoding a video in the background so it is ready, but draw nothing.
+            show.pull_video(2);
+        } else if show.tick(dt, pointer) {
             // Double buffer: Pixels hands back the previous frame's bytes for reuse.
             let mut out = std::mem::take(&mut spare);
-            draw_into(&mut out, w, h, &cfg.atlas, loaded.scene.size(), loaded.scene.glyphs());
+            draw_into(&mut out, w, h, &cfg.atlas, show.scene.size(), show.scene.glyphs());
             spare = frame.replace(w, h, out);
             stats.0 += 1;
-            stats.1 += t0.elapsed();
         }
-        if stats.2.elapsed() >= Duration::from_secs(10) && stats.0 > 0 {
-            eprintln!(
-                "engine: {} frames in 10 s, raster {:.2} ms/frame",
-                stats.0,
-                stats.1.as_secs_f64() * 1000.0 / stats.0 as f64
-            );
+        let spent = started.elapsed();
+        work_ms = spent.as_secs_f32() * 1000.0;
+        stats.1 += spent;
+        if stats.2.elapsed() >= Duration::from_secs(10) {
+            if stats.0 > 0 {
+                eprintln!(
+                    "engine: {} frames in 10 s, {:.2} ms/frame, pacer {:.0} fps",
+                    stats.0,
+                    stats.1.as_secs_f64() * 1000.0 / stats.0 as f64,
+                    pacer.fps()
+                );
+            }
             stats = (0, Duration::ZERO, Instant::now());
         }
-        // Paused, hidden or resting: wake rarely, but fast enough to catch the mouse.
-        let idle = paused || !visible;
-        let wait = if idle { Duration::from_millis(100) } else { tick.saturating_sub(started.elapsed()) };
+        // Paused or hidden: wake rarely, but often enough to notice the desktop again.
+        let tick = Duration::from_secs_f32(1.0 / pacer.fps());
+        let wait = if paused || !visible { Duration::from_millis(150) } else { tick.saturating_sub(spent) };
         std::thread::sleep(wait);
     }
 }
