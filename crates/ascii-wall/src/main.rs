@@ -1,0 +1,121 @@
+//! ASCII wallpaper: a Rune window behind the desktop icons that draws colored, animated
+//! ASCII and reacts to the mouse.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod desktop;
+mod engine;
+mod hook;
+mod settings;
+mod snapshot;
+mod sources;
+mod tray;
+
+use anyhow::{Context, Result};
+use ascii_core::Atlas;
+use rune::{AppSpec, Cx, El, Pixels, WindowHandle, WindowOptions, WindowSpec, el};
+use std::sync::{Arc, Mutex, mpsc::channel};
+
+struct State {
+    frame: Pixels,
+}
+
+fn view(s: &State, _: &mut Cx<State>) -> El {
+    el().w_full().h_full().fill(rune::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }).pixels(&s.frame)
+}
+
+const FONTS: [&str; 3] = ["C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/lucon.ttf", "C:/Windows/Fonts/cour.ttf"];
+
+fn atlas(points: f32, scale: f64) -> Result<Atlas> {
+    let bytes = FONTS
+        .iter()
+        .find_map(|p| std::fs::read(p).ok())
+        .context("no monospace font found (Consolas, Lucida Console or Courier New)")?;
+    Ok(Atlas::from_font(&bytes, points * scale as f32)?)
+}
+
+fn hwnd_of(window: &WindowHandle) -> Option<isize> {
+    window
+        .with_raw_handle(|h| match h.as_raw() {
+            rune::raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e:#}");
+        std::process::exit(2);
+    }
+}
+
+fn run() -> Result<()> {
+    let settings = settings::parse(std::env::args().skip(1))?;
+    if let Some(out) = settings.render.clone() {
+        return snapshot::render(&settings, &atlas(settings.font_size, 1.0)?, &out);
+    }
+    settings::save_last(&settings.input);
+
+    rune::run_windows(move |displays| {
+        let display = displays.iter().find(|d| d.primary).or(displays.first()).cloned();
+        let (pos, size, scale) = display.map(|d| (d.position, d.size, d.scale)).unwrap_or(((0, 0), (1920, 1080), 1.0));
+        let rect = (pos.0, pos.1, size.0 as i32, size.1 as i32);
+        let frame = Pixels::new();
+        let (tx, rx) = channel();
+        let window_slot: Arc<Mutex<Option<WindowHandle>>> = Arc::new(Mutex::new(None));
+        let hwnd_slot: Arc<Mutex<Option<isize>>> = Arc::new(Mutex::new(None));
+
+        match atlas(settings.font_size, scale) {
+            Ok(atlas) => {
+                let cfg = engine::Config {
+                    rect,
+                    atlas,
+                    fps: settings.fps,
+                    colors: settings.colors,
+                    ramp: settings.ramp.clone(),
+                    windowed: settings.windowed,
+                };
+                let (window_q, hwnd_q) = (window_slot.clone(), hwnd_slot.clone());
+                let spawned = engine::spawn(cfg, settings.input.clone(), frame.clone(), rx, move || {
+                    if let Ok(Some(hwnd)) = hwnd_q.lock().map(|h| *h) {
+                        desktop::detach(hwnd as _);
+                    }
+                    if let Ok(Some(w)) = window_q.lock().map(|w| w.clone()) {
+                        w.close();
+                    }
+                });
+                if let Err(e) = spawned {
+                    eprintln!("cannot start the render thread: {e}");
+                }
+            }
+            Err(e) => eprintln!("{e:#}"),
+        }
+
+        let options = WindowOptions::default()
+            .borderless(true)
+            .resizable(false)
+            .position(pos)
+            .physical_size(size)
+            .windows(|w| w.tool_window(true).no_activate(true));
+        let spec =
+            AppSpec::new("ASCII Wallpaper", (size.0 as f32, size.1 as f32), || State { frame: Pixels::new() }, view);
+        let windowed = settings.windowed;
+        vec![WindowSpec::new("wallpaper", spec).state(State { frame }).options(options).on_created(move |window| {
+            let hwnd = hwnd_of(&window);
+            *window_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(window);
+            if !windowed {
+                match hwnd.map(|h| desktop::attach(h as _, rect)) {
+                    Some(Ok(layout)) => eprintln!("attached to desktop ({layout:?} layout)"),
+                    Some(Err(e)) => eprintln!("desktop attach failed: {e}"),
+                    None => eprintln!("no Win32 window handle"),
+                }
+                *hwnd_slot.lock().unwrap_or_else(|e| e.into_inner()) = hwnd;
+            }
+            // The tray lives as long as the process.
+            std::mem::forget(tray::start(tx));
+        })]
+    });
+    Ok(())
+}

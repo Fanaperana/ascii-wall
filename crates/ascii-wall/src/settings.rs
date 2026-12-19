@@ -1,0 +1,136 @@
+//! Command line, and the last shown source kept between runs.
+
+use crate::sources::Input;
+use anyhow::{Context, Result, bail};
+use ascii_core::{ColorMode, EffectKind, Ramp};
+use std::path::PathBuf;
+
+pub struct Settings {
+    pub input: Input,
+    pub font_size: f32,
+    pub fps: u32,
+    pub colors: ColorMode,
+    pub ramp: Ramp,
+    pub windowed: bool,
+    /// Headless: write this PNG after `seconds` and exit, with no window.
+    pub render: Option<PathBuf>,
+    pub seconds: f32,
+    /// Headless: click at this screen point halfway through.
+    pub click: Option<(i32, i32)>,
+    pub size: (u32, u32),
+}
+
+pub const USAGE: &str = "\
+usage: ascii-wall [SOURCE] [options]
+  SOURCE            plasma | rain | flow | an image, GIF or video file (default: last used)
+  --font-size N     glyph size in points (default 14)
+  --fps N           frames per second, 1-120 (default 30)
+  --natural         draw the source colors as they are (default: vivid)
+  --classic         use the short ramp \" .:-=+*#%@\"
+  --windowed        do not attach to the desktop (debug)
+  --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH";
+
+fn saved_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ascii-wall").join("last-source.txt"))
+}
+
+pub fn save_last(input: &Input) {
+    let Some(path) = saved_path() else { return };
+    let text = match input {
+        Input::Effect(k) => k.name().to_string(),
+        Input::Image(p) | Input::Gif(p) | Input::Video(p) => p.to_string_lossy().into_owned(),
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, text);
+}
+
+fn last() -> Option<Input> {
+    let text = std::fs::read_to_string(saved_path()?).ok()?;
+    Input::parse(text.trim()).ok()
+}
+
+fn pair(v: &str, sep: char) -> Result<(i32, i32)> {
+    let (a, b) = v.split_once(sep).with_context(|| format!("expected A{sep}B, got {v}"))?;
+    Ok((a.trim().parse()?, b.trim().parse()?))
+}
+
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
+    let mut s = Settings {
+        input: Input::Effect(EffectKind::Plasma),
+        font_size: 14.0,
+        fps: 30,
+        colors: ColorMode::Vivid,
+        ramp: Ramp::default(),
+        windowed: false,
+        render: None,
+        seconds: 1.0,
+        click: None,
+        size: (1920, 1080),
+    };
+    let mut source = None;
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().with_context(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "-h" | "--help" => bail!("{USAGE}"),
+            "--font-size" => s.font_size = val()?.parse::<f32>()?.clamp(4.0, 96.0),
+            "--fps" => s.fps = val()?.parse::<u32>()?.clamp(1, 120),
+            "--natural" => s.colors = ColorMode::Natural,
+            "--classic" => s.ramp = Ramp::new(Ramp::CLASSIC),
+            "--windowed" => s.windowed = true,
+            "--render" => s.render = Some(PathBuf::from(val()?)),
+            "--seconds" => s.seconds = val()?.parse::<f32>()?.max(0.0),
+            "--click" => s.click = Some(pair(&val()?, ',')?),
+            "--size" => {
+                let (w, h) = pair(&val()?, 'x')?;
+                s.size = (w.max(16) as u32, h.max(16) as u32);
+            }
+            flag if flag.starts_with("--") => bail!("unknown option {flag}\n{USAGE}"),
+            _ => source = Some(a),
+        }
+    }
+    s.input = match source {
+        Some(src) => Input::parse(&src)?,
+        None => last().unwrap_or(Input::Effect(EffectKind::Plasma)),
+    };
+    Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_effect_and_options() {
+        let s = parse(args(&[
+            "rain",
+            "--fps",
+            "500",
+            "--classic",
+            "--render",
+            "x.png",
+            "--click",
+            "10,20",
+            "--size",
+            "800x600",
+        ]))
+        .unwrap();
+        assert_eq!(s.input, Input::Effect(EffectKind::Rain));
+        assert_eq!(s.fps, 120, "clamped");
+        assert_eq!(s.click, Some((10, 20)));
+        assert_eq!(s.size, (800, 600));
+        assert_eq!(s.render, Some(PathBuf::from("x.png")));
+    }
+
+    #[test]
+    fn rejects_unknown_flags_and_missing_files() {
+        assert!(parse(args(&["--nope"])).is_err());
+        assert!(parse(args(&["no-such-file.png"])).is_err());
+    }
+}

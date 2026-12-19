@@ -1,0 +1,23 @@
+# ascii-wall
+
+Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinned rev in Cargo.toml).
+
+## Commands
+- `cargo test --workspace` — core and loader tests (fast; no window).
+- `cargo run --release -p ascii-wall -- plasma` — run as the wallpaper. First build of Rune takes ~14 min.
+- `cargo run --release -p ascii-wall -- <source> --render out.png --size 2560x1600 --seconds 1 --click 640,360`
+  — headless render to PNG; use it to check visual changes (screenshot tools cannot see the desktop layer).
+- `cargo clippy --workspace --all-targets` and `cargo fmt --all` before a commit.
+
+## Architecture
+- `crates/ascii-core`: all logic, no UI and no OS calls. Image→grid (`convert`), effects, pointer physics
+  (`field`), composition (`scene`), glyph raster (`raster`).
+- `crates/ascii-wall`: Windows binary. `engine` thread steps the scene and draws into a `rune::Pixels`;
+  Rune only presents it. `desktop` reparents the window behind the icons; `hook` reads the mouse globally.
+- Dependencies point one way: ascii-wall → ascii-core → (fontdue, thiserror).
+
+## Invariants
+- Desktop layering on 24H2+: Progman children in z-order are SHELLDLL_DefView, our window, WorkerW.
+  Pre-24H2: our window is a child of the top-level WorkerW. Check with EnumChildWindows if it breaks.
+- A still scene must not redraw while the pointer field rests (`Scene::step` returns false): idle CPU ≈ 0.
+- Raster is single-threaded on purpose: thread pools raised total CPU (measured 0.86 vs 0.57 cores).

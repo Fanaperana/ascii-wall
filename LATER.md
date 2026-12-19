@@ -1,0 +1,5 @@
+- Multi-monitor: one wallpaper window per display.
+- Autostart at login (Run key or Task Scheduler entry), toggled from the tray.
+- Trim glyph coverage boxes in the atlas to cut raster time further (~half the pixels are empty).
+- Use ByteFrameDelta dirty rects for stills and clips to upload only changed rows.
+- Long videos: stream frames instead of capping at 30 s in memory.

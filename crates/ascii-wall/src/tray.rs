@@ -1,0 +1,100 @@
+//! Tray menu: pick an effect or a file, pause, quit. Commands go to the engine thread.
+
+use crate::engine::Command;
+use crate::sources::Input;
+use ascii_core::EffectKind;
+use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+fn icon() -> TrayIcon {
+    // A 4x4 block of "#" dots on a 32 px icon: reads as text art at tray size.
+    const S: u32 = 32;
+    let mut px = vec![0u8; (S * S * 4) as usize];
+    for y in 0..S {
+        for x in 0..S {
+            let on = (x % 8 < 5) && (y % 8 < 6) && ((x / 8 + y / 8) % 2 == 0 || x / 8 == y / 8);
+            let i = ((y * S + x) * 4) as usize;
+            if on {
+                px[i..i + 4].copy_from_slice(&[120, 230, 160, 255]);
+            }
+        }
+    }
+    TrayIcon::rgba(S, S, px)
+}
+
+fn menu(paused: bool) -> Vec<TrayItem> {
+    vec![
+        TrayItem::submenu(
+            "Effect",
+            EffectKind::ALL.iter().map(|k| TrayItem::action(format!("effect:{}", k.name()), k.name())),
+        ),
+        TrayItem::action("open", "Open image, GIF or video…"),
+        TrayItem::Separator,
+        TrayItem::check("pause", "Pause", paused),
+        TrayItem::action("quit", "Quit"),
+    ]
+}
+
+fn pick_file(commands: Sender<Command>) {
+    std::thread::spawn(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("Choose a wallpaper source")
+            .add_filter(
+                "Images and video",
+                &["png", "jpg", "jpeg", "webp", "bmp", "gif", "mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm"],
+            )
+            .pick_file();
+        let Some(path) = picked else { return };
+        match Input::parse(&path.to_string_lossy()) {
+            Ok(input) => {
+                let _ = commands.send(Command::Show(input));
+            }
+            Err(e) => eprintln!("{e:#}"),
+        }
+    });
+}
+
+/// Creates the tray. The returned value must stay alive for the icon to stay.
+pub fn start(commands: Sender<Command>) -> Option<Arc<Mutex<Option<Tray>>>> {
+    let slot: Arc<Mutex<Option<Tray>>> = Arc::new(Mutex::new(None));
+    let paused = Arc::new(AtomicBool::new(false));
+    let tray_for_cb = slot.clone();
+    let commands = Mutex::new(commands);
+    let spec = TraySpec::new("dev.ascii-wall", "ASCII Wallpaper", icon()).tooltip("ASCII Wallpaper").menu(menu(false));
+    let tray = Tray::new(spec, move |event| {
+        let TrayEvent::Menu(id) = event else { return };
+        let Ok(tx) = commands.lock().map(|c| c.clone()) else { return };
+        match id.as_str() {
+            "open" => pick_file(tx),
+            "pause" => {
+                let now = !paused.fetch_xor(true, Ordering::Relaxed);
+                let _ = tx.send(Command::SetPaused(now));
+                if let Ok(guard) = tray_for_cb.lock()
+                    && let Some(t) = guard.as_ref()
+                {
+                    t.set_menu(menu(now));
+                }
+            }
+            "quit" => {
+                let _ = tx.send(Command::Quit);
+            }
+            other => {
+                if let Some(kind) = other.strip_prefix("effect:").and_then(EffectKind::parse) {
+                    let _ = tx.send(Command::Show(Input::Effect(kind)));
+                }
+            }
+        }
+    });
+    match tray {
+        Ok(t) => {
+            *slot.lock().ok()? = Some(t);
+            Some(slot)
+        }
+        Err(e) => {
+            eprintln!("tray unavailable: {e}");
+            None
+        }
+    }
+}
