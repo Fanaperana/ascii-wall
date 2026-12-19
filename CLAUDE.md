@@ -17,6 +17,8 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
   `BLOCK_BASE + mask` (2x2) and `BRAILLE_BASE + mask` (2x4, bit = row * cols + col). Block and
   braille glyphs are drawn by `render::coverage`, not taken from the font. In those modes the scene
   source and the overlay shapes run at sub-pixel resolution; text marks stay per cell.
+- `crates/ascii-core`: `backdrop` fills `Glyph.bg`: blur of the glyph colors, capped at
+  `BLOCK_CAP` of the cell's own glyph, then eased so neighbors differ by at most `MAX_STEP`.
 - `crates/ascii-core`: also ink styles (`style`), particles, frame pacing (`pacing`), and the draw-command
   overlay (`draw`) that mods write into.
 - `crates/ascii-script`: mod hosts. Lua 5.4 (mlua, vendored) and JavaScript (Rune's PsychoScript) share one
@@ -35,5 +37,7 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
   skipped and reported, never a panic. A broken reload keeps the last good mod running.
 - Low impact: the process runs in efficiency mode (EcoQoS, idle priority) and the engine thread in
   background mode; `Pacer` drops the frame rate at once when system CPU is high and recovers slowly.
+- A backdrop block is never brighter than its own glyph and never jumps more than `MAX_STEP` from a
+  neighbor (user rule: blocks always blend, never outshine). Empty cells, text and particles get none.
 - The render mode is fixed per scene (`set_ink` keeps it); a mode change rebuilds the scene.
 - Every bundled mod must pass `every_bundled_mod_loads_and_runs_cleanly`.

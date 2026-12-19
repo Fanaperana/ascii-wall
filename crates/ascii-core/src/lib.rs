@@ -2,6 +2,7 @@
 //! particles, pointer physics and script draw commands. No UI and no OS calls, so all of
 //! it runs in plain unit tests.
 
+pub mod backdrop;
 pub mod convert;
 pub mod draw;
 pub mod effects;
@@ -26,4 +27,4 @@ pub use particles::{ParticleKind, ParticleSpec, Particles};
 pub use raster::{Atlas, Canvas, FontError, draw_into};
 pub use render::{Dither, Mode, Render};
 pub use scene::{Glyph, Scene, Source};
-pub use style::{Ink, Tint};
+pub use style::{Ink, Look, MAX_BACKDROP, Tint};

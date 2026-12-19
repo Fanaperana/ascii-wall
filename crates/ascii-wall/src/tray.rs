@@ -41,6 +41,10 @@ fn menu(paused: bool) -> Vec<TrayItem> {
             EffectKind::ALL.iter().map(|k| TrayItem::action(format!("effect:{}", k.name()), k.name())),
         ),
         TrayItem::submenu("Render", LOOKS.iter().map(|(id, label, _)| TrayItem::action(format!("look:{id}"), *label))),
+        TrayItem::submenu(
+            "Backdrop",
+            BACKDROPS.iter().map(|(id, label, _)| TrayItem::action(format!("backdrop:{id}"), *label)),
+        ),
         TrayItem::action("open", "Open image, video or mod…"),
         TrayItem::Separator,
         TrayItem::check("pause", "Pause", paused),
@@ -57,6 +61,15 @@ const LOOKS: [(&str, &str, Option<Render>); 7] = [
     ("blocks-grain", "Blocks, fine grain", Some(Render { mode: Mode::Blocks, dither: Dither::Diffuse })),
     ("braille", "Braille dots (2x4)", Some(Render { mode: Mode::Braille, dither: Dither::Bayer })),
     ("braille-grain", "Braille dots, fine grain", Some(Render { mode: Mode::Braille, dither: Dither::Diffuse })),
+];
+
+/// Tray backdrop choices: id, label, override (None follows the style or mod).
+const BACKDROPS: [(&str, &str, Option<f32>); 5] = [
+    ("auto", "As the style or mod says", None),
+    ("off", "Off", Some(0.0)),
+    ("dim", "Dim block", Some(0.3)),
+    ("soft", "Soft block", Some(0.6)),
+    ("full", "Full block", Some(1.0)),
 ];
 
 fn pick_file(commands: Sender<Command>) {
@@ -125,7 +138,11 @@ pub fn start(commands: Sender<Command>) -> Option<Arc<Mutex<Option<Tray>>>> {
                 } else if let Some((_, _, look)) =
                     other.strip_prefix("look:").and_then(|id| LOOKS.iter().find(|l| l.0 == id))
                 {
-                    let _ = tx.send(Command::SetLook(*look));
+                    let _ = tx.send(Command::SetRender(*look));
+                } else if let Some((_, _, k)) =
+                    other.strip_prefix("backdrop:").and_then(|id| BACKDROPS.iter().find(|b| b.0 == id))
+                {
+                    let _ = tx.send(Command::SetBackdrop(*k));
                 } else if let Some(kind) = other.strip_prefix("effect:").and_then(EffectKind::parse) {
                     let _ = tx.send(Command::Show(Input::Effect(kind)));
                 }

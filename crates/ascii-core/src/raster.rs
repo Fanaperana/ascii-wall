@@ -1,6 +1,6 @@
 //! Draws glyphs into an RGBA8 buffer from a pre-rasterized ASCII atlas.
 
-use crate::grid::GridSize;
+use crate::grid::{GridSize, Rgb};
 use crate::render::{BLOCK_BASE, BRAILLE_BASE, coverage as drawn};
 use crate::scene::Glyph;
 
@@ -127,6 +127,23 @@ pub fn draw_into(rgba: &mut Vec<u8>, width: u32, height: u32, atlas: &Atlas, siz
     rgba.fill(0);
     let (cw, ch) = (atlas.cell_w as i64, atlas.cell_h as i64);
     let (wi, hi) = (w as i64, h as i64);
+    // Backdrops first, at each cell's home, so displaced glyphs draw over them.
+    for row in 0..size.rows {
+        for col in 0..size.cols {
+            let Some(g) = glyphs.get((row * size.cols + col) as usize) else { continue };
+            if g.bg == Rgb::default() {
+                continue;
+            }
+            let (xs, xe) = ((col as i64 * cw).min(wi), ((col as i64 + 1) * cw).min(wi));
+            let px = [g.bg.0, g.bg.1, g.bg.2, 255];
+            for y in (row as i64 * ch).min(hi)..((row as i64 + 1) * ch).min(hi) {
+                let base = (y * wi * 4) as usize;
+                for p in rgba[base + xs as usize * 4..base + xe as usize * 4].as_chunks_mut::<4>().0 {
+                    *p = px;
+                }
+            }
+        }
+    }
     for row in 0..size.rows {
         for col in 0..size.cols {
             let Some(g) = glyphs.get((row * size.cols + col) as usize) else { continue };
@@ -142,6 +159,9 @@ pub fn draw_into(rgba: &mut Vec<u8>, width: u32, height: u32, atlas: &Atlas, siz
                 continue;
             }
             let [r, gg, b] = [g.color.0 as u32, g.color.1 as u32, g.color.2 as u32];
+            // Over a backdrop the glyph blends by coverage, so a darker glyph shows as a
+            // cut-out. Elsewhere max blend: overlapping displaced glyphs never darken.
+            let over = g.bg != Rgb::default();
             for y in ys..ye {
                 let src = &cov[((y - y0) * cw + (xs - x0)) as usize..][..(xe - xs) as usize];
                 let base = (y * wi * 4) as usize;
@@ -151,10 +171,16 @@ pub fn draw_into(rgba: &mut Vec<u8>, width: u32, height: u32, atlas: &Atlas, siz
                         continue;
                     }
                     let a = a as u32;
-                    // Max blend: overlapping displaced glyphs never darken each other.
-                    p[0] = p[0].max(((r * a + 255) >> 8) as u8);
-                    p[1] = p[1].max(((gg * a + 255) >> 8) as u8);
-                    p[2] = p[2].max(((b * a + 255) >> 8) as u8);
+                    if over {
+                        let mix = |d: u8, s: u32| ((d as u32 * (255 - a) + s * a + 127) / 255) as u8;
+                        p[0] = mix(p[0], r);
+                        p[1] = mix(p[1], gg);
+                        p[2] = mix(p[2], b);
+                    } else {
+                        p[0] = p[0].max(((r * a + 255) >> 8) as u8);
+                        p[1] = p[1].max(((gg * a + 255) >> 8) as u8);
+                        p[2] = p[2].max(((b * a + 255) >> 8) as u8);
+                    }
                     p[3] = 255;
                 }
             }
@@ -174,7 +200,7 @@ mod tests {
         assert_eq!(size, GridSize { cols: 2, rows: 1 });
         let mut c = Canvas::new(4, 3);
         let glyphs = [
-            Glyph { ch: u16::from(b'#'), color: Rgb(255, 0, 0), dx: 0.0, dy: 0.0 },
+            Glyph { ch: u16::from(b'#'), color: Rgb(255, 0, 0), dx: 0.0, dy: 0.0, ..Default::default() },
             Glyph { ch: 32, ..Default::default() },
         ];
         c.draw(&atlas, size, &glyphs);
@@ -187,7 +213,11 @@ mod tests {
         let atlas = Atlas::solid(2, 2);
         let size = GridSize { cols: 1, rows: 1 };
         let mut c = Canvas::new(2, 2);
-        c.draw(&atlas, size, &[Glyph { ch: u16::from(b'#'), color: Rgb(0, 255, 0), dx: 0.5, dy: 0.0 }]);
+        c.draw(
+            &atlas,
+            size,
+            &[Glyph { ch: u16::from(b'#'), color: Rgb(0, 255, 0), dx: 0.5, dy: 0.0, ..Default::default() }],
+        );
         assert_eq!(&c.rgba[0..4], &[0, 0, 0, 0], "left pixel empty after a half-cell shift");
         assert_eq!(&c.rgba[4..8], &[0, 255, 0, 255]);
     }
@@ -202,12 +232,23 @@ mod tests {
             &atlas,
             size,
             &[
-                Glyph { ch: u16::from(b'#'), color: Rgb(9, 9, 9), dx: 0.0, dy: 0.5 },
+                Glyph { ch: u16::from(b'#'), color: Rgb(9, 9, 9), dx: 0.0, dy: 0.5, ..Default::default() },
                 Glyph { ch: 32, ..Default::default() },
             ],
         );
         let rows: Vec<u8> = c.rgba.chunks(4).map(|p| p[0]).collect();
         assert_eq!(rows, vec![0, 9, 9, 0]);
+    }
+
+    #[test]
+    fn backdrop_stays_home_and_a_darker_glyph_cuts_out_of_it() {
+        let atlas = Atlas::solid(2, 2);
+        let size = GridSize { cols: 1, rows: 1 };
+        let mut c = Canvas::new(2, 2);
+        let g = Glyph { ch: u16::from(b'#'), color: Rgb(10, 10, 10), bg: Rgb(200, 0, 0), dx: 0.5, dy: 0.0 };
+        c.draw(&atlas, size, &[g]);
+        assert_eq!(&c.rgba[0..4], &[200, 0, 0, 255], "the block does not move with the glyph");
+        assert_eq!(&c.rgba[4..8], &[10, 10, 10, 255], "a darker glyph shows over the block");
     }
 
     #[test]

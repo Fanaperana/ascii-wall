@@ -6,7 +6,7 @@ use crate::hook::{self, MouseEvent};
 use crate::lowimpact::{self, Load};
 use crate::show::{PointerInput, Show};
 use crate::sources::Input;
-use ascii_core::{Atlas, Ink, Pacer, ParticleSpec, Pointer, Render, draw_into};
+use ascii_core::{Atlas, Ink, Look, Pacer, ParticleSpec, Pointer, Render, draw_into};
 use rune::Pixels;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -15,7 +15,10 @@ pub enum Command {
     Show(Input),
     SetPaused(bool),
     /// Render mode override from the tray; None follows the style or mod.
-    SetLook(Option<Render>),
+    /// Override the render mode and dither (None: back to the style's).
+    SetRender(Option<Render>),
+    /// Override the backdrop strength (None: back to the style's).
+    SetBackdrop(Option<f32>),
     Quit,
 }
 
@@ -26,7 +29,7 @@ pub struct Config {
     pub fps: u32,
     pub ink: Ink,
     pub particles: Option<ParticleSpec>,
-    pub look: Option<Render>,
+    pub look: Look,
     /// Skip the over-desktop and covered-desktop checks (windowed debug mode).
     pub windowed: bool,
 }
@@ -91,9 +94,13 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
                         current = input;
                     }
                 }
-                Ok(Command::SetLook(look)) => {
+                Ok(cmd @ (Command::SetRender(_) | Command::SetBackdrop(_))) => {
+                    match cmd {
+                        Command::SetRender(r) => cfg.look.render = r,
+                        Command::SetBackdrop(b) => cfg.look.backdrop = b,
+                        _ => {}
+                    }
                     // The sub-pixel grid is fixed per scene, so rebuild the current one.
-                    cfg.look = look;
                     if let Some(s) = open(&cfg, &current) {
                         show = s;
                         pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));

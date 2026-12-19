@@ -2,7 +2,7 @@
 
 use crate::sources::Input;
 use anyhow::{Context, Result, bail};
-use ascii_core::{Dither, EffectKind, Ink, Mode, ParticleKind, ParticleSpec, Ramp, Render, Tint};
+use ascii_core::{Dither, EffectKind, Ink, Look, MAX_BACKDROP, Mode, ParticleKind, ParticleSpec, Ramp, Render, Tint};
 use std::path::PathBuf;
 
 pub struct Settings {
@@ -12,7 +12,7 @@ pub struct Settings {
     /// Style for images, video and effects. A mod sets its own.
     pub ink: Ink,
     /// Render mode and dither from the flags; wins over styles and mods.
-    pub look: Option<Render>,
+    pub look: Look,
     pub particles: Option<ParticleSpec>,
     pub windowed: bool,
     /// Headless: write this PNG (last frame) or GIF (animated demo) and exit, with no window.
@@ -34,6 +34,7 @@ usage: ascii-wall [SOURCE] [options]
   --natural         draw the source colors as they are
   --classic         use the short ramp \" .:-=+*#%@\"
   --render-mode M   ascii | blocks (2x2 per cell) | braille (2x4 per cell); overrides mods
+  --backdrop K      smooth block behind each glyph, always dimmer than it: 0 off .. 1 full
   --dither D        none | bayer | diffuse (default bayer for blocks and braille)
   --windowed        do not attach to the desktop (debug)
   --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH
@@ -82,7 +83,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         font_size: 14.0,
         fps: 30,
         ink: Ink::default(),
-        look: None,
+        look: Look::default(),
         particles: None,
         windowed: false,
         render: None,
@@ -115,6 +116,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
                 let name = val()?;
                 mode = Some(Mode::parse(&name).with_context(|| format!("unknown render mode {name}"))?);
             }
+            "--backdrop" => {
+                let k: f32 = val()?.parse().context("--backdrop takes a number from 0 to 1")?;
+                s.look.backdrop = Some(k.clamp(0.0, MAX_BACKDROP));
+            }
             "--dither" => {
                 let name = val()?;
                 dither = Some(Dither::parse(&name).with_context(|| format!("unknown dither {name}"))?);
@@ -131,7 +136,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
             _ => source = Some(a),
         }
     }
-    s.look = look(mode, dither);
+    s.look.render = look(mode, dither);
     s.input = match source {
         Some(src) => Input::parse(&src)?,
         None => last().unwrap_or(Input::Effect(EffectKind::Plasma)),
@@ -178,10 +183,13 @@ mod tests {
     fn render_flags_build_an_override_that_survives_style() {
         let p = |args: &[&str]| parse(args.iter().map(|a| a.to_string()));
         let s = p(&["plasma", "--render-mode", "blocks", "--style", "gold"]).unwrap();
-        assert_eq!(s.look, Some(Render { mode: Mode::Blocks, dither: Dither::Bayer }));
+        assert_eq!(s.look.render, Some(Render { mode: Mode::Blocks, dither: Dither::Bayer }));
         let s = p(&["plasma", "--dither", "diffuse"]).unwrap();
-        assert_eq!(s.look, Some(Render { mode: Mode::Ascii, dither: Dither::Diffuse }));
-        assert_eq!(p(&["plasma"]).unwrap().look, None);
+        assert_eq!(s.look.render, Some(Render { mode: Mode::Ascii, dither: Dither::Diffuse }));
+        assert_eq!(p(&["plasma"]).unwrap().look, Look::default());
+        assert_eq!(p(&["plasma", "--backdrop", "0.3"]).unwrap().look.backdrop, Some(0.3));
+        assert_eq!(p(&["plasma", "--backdrop", "5"]).unwrap().look.backdrop, Some(1.0));
+        assert!(p(&["plasma", "--backdrop", "dim"]).is_err());
         assert!(p(&["plasma", "--render-mode", "pixels"]).is_err());
     }
 

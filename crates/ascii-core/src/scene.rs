@@ -1,6 +1,7 @@
 //! A scene: one source (effect, still image or clip) styled by an ink, plus the pointer
 //! field, particles and the script overlay, composed into the glyph list the renderer draws.
 
+use crate::backdrop::Backdrop;
 use crate::convert::{convert, stretch};
 use crate::draw::{Cmd, Overlay};
 use crate::effects::{Effect, EffectKind};
@@ -29,6 +30,9 @@ pub struct Glyph {
     /// An ASCII byte, or a block/braille code (see `render`).
     pub ch: u16,
     pub color: Rgb,
+    /// The solid block behind the cell, drawn at the cell's home (it does not move with
+    /// the glyph). Black is none.
+    pub bg: Rgb,
     /// Offset from the cell's home, in cells.
     pub dx: f32,
     pub dy: f32,
@@ -62,6 +66,9 @@ pub struct Scene {
     reactions: bool,
     out: Vec<Glyph>,
     levels: Vec<f32>,
+    /// Each cell's glyph color before pointer glow, black where no backdrop belongs.
+    ground: Vec<Rgb>,
+    backdrop: Backdrop,
     clock: f32,
     dirty: bool,
 }
@@ -100,6 +107,8 @@ impl Scene {
             reactions: true,
             out: vec![Glyph::default(); size.len()],
             levels: vec![0.0; size.len()],
+            ground: vec![Rgb::default(); size.len()],
+            backdrop: Backdrop::default(),
             clock: 0.0,
             dirty: true,
         }
@@ -230,6 +239,7 @@ impl Scene {
             Mode::Ascii => self.compose_ascii(),
             _ => self.compose_fine(),
         }
+        self.backdrop.fill(&self.ground, self.size, self.ink.backdrop, &mut self.out);
         self.compose_particles();
     }
 
@@ -268,7 +278,9 @@ impl Scene {
                 }
             }
             let [dx, dy] = self.field.offset(i);
-            self.out[i] = Glyph { ch: u16::from(ch), color: color.lerp(white, glow * 0.55), dx, dy };
+            self.ground[i] = if ch == b' ' || mark.ch != 0 { Rgb::default() } else { color };
+            self.out[i] =
+                Glyph { ch: u16::from(ch), color: color.lerp(white, glow * 0.55), bg: Rgb::default(), dx, dy };
             self.levels[i] = level;
         }
     }
@@ -330,7 +342,8 @@ impl Scene {
                     (self.mode.code(mask), self.ink.color(src, tone), density)
                 };
                 let [dx, dy] = self.field.offset(i);
-                self.out[i] = Glyph { ch, color: color.lerp(white, glow * 0.55), dx, dy };
+                self.ground[i] = if mask == 0 || text.ch != 0 { Rgb::default() } else { color };
+                self.out[i] = Glyph { ch, color: color.lerp(white, glow * 0.55), bg: Rgb::default(), dx, dy };
                 self.levels[i] = level;
             }
         }
@@ -486,6 +499,21 @@ mod tests {
         s.step(0.1);
         assert_eq!(s.glyphs()[2 * SIZE.cols as usize + 3].ch, Mode::Braille.code(0b1111_0000));
         assert_eq!(s.glyphs()[0].ch, u16::from(b'A'));
+    }
+
+    #[test]
+    fn backdrop_puts_a_dimmer_block_behind_lit_cells_but_not_text_or_empty_ones() {
+        let ink = Ink { backdrop: 1.0, ..plain() };
+        let mut s = Scene::new(Source::Still(solid([200, 100, 0, 255])), SIZE, 2.0, ink.clone());
+        s.apply(&[Cmd::Text { x: 0.0, y: 0.0, text: "A".into(), color: None }]);
+        s.step(0.1);
+        let g = s.glyphs()[SIZE.cols as usize + 5];
+        assert!(g.bg.0 > 0 && g.bg.0 < g.color.0 && g.bg.1 <= g.color.1, "dimmer, same hue: {g:?}");
+        assert_eq!(s.glyphs()[0].bg, Rgb::default(), "text has no block");
+
+        let mut s = Scene::new(Source::Still(solid([0, 0, 0, 255])), SIZE, 2.0, ink);
+        s.step(0.1);
+        assert!(s.glyphs().iter().all(|g| g.bg == Rgb::default()), "empty cells stay black");
     }
 
     #[test]

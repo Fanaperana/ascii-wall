@@ -27,6 +27,7 @@
 - **Any picture, GIF or video.** It becomes colored ASCII, and MP4 plays as moving ASCII.
 - **Reacts to you.** Characters bend away from the cursor, and a click sends a ripple.
 - **Three render modes:** `ascii` (characters), `blocks` (2x2 sub-pixels per cell) and `braille` (2x4 dots per cell), with `bayer` or `diffuse` dithering for smooth gradients. Blocks and braille show 4 or 8 times the detail of ASCII.
+- **Backdrop:** a soft colored block behind each character. Blocks blend smoothly from cell to cell and always stay dimmer than the character on top.
 - **Ink styles:** `classic`, `snow`, `gold`, `river` and `sea`. Add particles: `snow`, `sparkle` or `dust`.
 - **Six night scenes drawn in code**, with no video file: `nightcity`, `moonpeak`, `aurora`, `moonsea`, `desert` and `underwater`. Each one reacts to the mouse in its own way.
 - **Mods in Lua or JavaScript.** One file is one wallpaper. Save the file and the wallpaper reloads in less than a second.
@@ -79,6 +80,13 @@ cargo run --release -p ascii-wall -- plasma
 cargo run --release -p ascii-wall -- aurora --render-mode blocks
 cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --render-mode braille --dither diffuse
 ```
+
+```powershell
+cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --backdrop 0.6
+```
+
+`--backdrop` (0 to 1) puts a smooth block behind each character: 0.3 is a faint glow, 1 is
+the strongest. A block never outshines its character. The tray has it under **Backdrop**.
 
 `--render-mode` is `ascii` (default), `blocks` or `braille`. `--dither` is `none`, `bayer`
 (a regular pattern, the default for blocks and braille) or `diffuse` (a grain, Floyd–Steinberg).

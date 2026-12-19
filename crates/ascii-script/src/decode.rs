@@ -76,6 +76,9 @@ fn ink(v: &Value) -> Result<Ink, String> {
             ink.render.dither = Dither::Bayer;
         }
     }
+    if let Some(b) = v.get("backdrop").f32() {
+        ink.backdrop = b.clamp(0.0, ascii_core::MAX_BACKDROP);
+    }
     if let Some(d) = v.get("dither").str() {
         ink.render.dither =
             Dither::parse(d).ok_or_else(|| format!("unknown dither '{d}': use none, bayer or diffuse"))?;
@@ -262,6 +265,8 @@ mod tests {
             |pairs: Vec<(&'static str, Value)>| config(&Value::map([("style", Value::map(pairs))]), Path::new("."));
         let c = style(vec![("mode", s("braille"))]).unwrap();
         assert_eq!((c.ink.render.mode, c.ink.render.dither), (Mode::Braille, Dither::Bayer));
+        assert_eq!(style(vec![("backdrop", n(0.4))]).unwrap().ink.backdrop, 0.4);
+        assert_eq!(style(vec![("backdrop", n(9.0))]).unwrap().ink.backdrop, 1.0, "clamped");
         let c = style(vec![("mode", s("blocks")), ("dither", s("diffuse"))]).unwrap();
         assert_eq!((c.ink.render.mode, c.ink.render.dither), (Mode::Blocks, Dither::Diffuse));
         assert!(style(vec![("mode", s("pixels"))]).is_err());

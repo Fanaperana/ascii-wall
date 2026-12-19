@@ -3,7 +3,7 @@
 
 use crate::sources::{self, Input};
 use anyhow::{Result, bail};
-use ascii_core::{Cmd, GridSize, Ink, ParticleSpec, Pointer, Render, Rgb, RgbaFrame, Scene, Source};
+use ascii_core::{Cmd, GridSize, Ink, Look, ParticleSpec, Pointer, Rgb, RgbaFrame, Scene, Source};
 use ascii_script::{Frame, Mod, ModConfig, PointerHook, SourceRef};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -24,7 +24,7 @@ pub struct Show {
     /// Frame rate a mod asked for.
     pub fps: Option<u32>,
     /// Render override (flags or tray), kept across mod reloads.
-    look: Option<Render>,
+    look: Look,
 }
 
 /// Decoded video frames with their display time in seconds.
@@ -67,7 +67,7 @@ impl Show {
         aspect: f32,
         ink: &Ink,
         particles: Option<&ParticleSpec>,
-        look: Option<Render>,
+        look: Look,
     ) -> Result<Self> {
         if let Input::Mod(path) = input {
             let (script, config) = Mod::load(path, size.cols, size.rows)?;
@@ -85,9 +85,7 @@ impl Show {
         }
         let (source, video) = open_source(input, size)?;
         let mut ink = ink.clone();
-        if let Some(r) = look {
-            ink.render = r;
-        }
+        look.apply(&mut ink);
         let mut scene = Scene::new(source, size, aspect, ink);
         scene.set_particles(particles.cloned());
         Ok(Self { scene, video, script: None, pointer: None, aspect, fps: None, look })
@@ -96,9 +94,7 @@ impl Show {
     fn configure(&mut self, config: &ModConfig, size: GridSize, aspect: f32) -> Result<()> {
         let (source, video) = mod_source(config, size)?;
         let mut ink = config.ink.clone();
-        if let Some(r) = self.look {
-            ink.render = r;
-        }
+        self.look.apply(&mut ink);
         let mut scene = Scene::new(source, size, aspect, ink);
         scene.set_particles(config.particles.clone());
         scene.set_reactions(config.reactions);

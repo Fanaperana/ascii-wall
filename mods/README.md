@@ -26,6 +26,7 @@ as tall as wide; `circle` corrects for that.
 - `style`: `"classic"`, `"snow"`, `"gold"`, `"river"`, `"sea"`, or a table with `preset`,
   `ramp` (dark to light characters), `threshold` (0..1: darker is empty), `gamma`,
   `shimmer` (0..1), `tint` (`"source"`, `"vivid"`, `{muted = 0.5}` or `{dark, light}`),
+  `backdrop` (0..1: a smooth block behind each lit cell, always dimmer than its glyph),
   `mode` (`"ascii"`, `"blocks"`, `"braille"`) and `dither` (`"none"`, `"bayer"`, `"diffuse"`;
   blocks and braille default to `"bayer"`). In blocks and braille, shapes and `wall.shade`
   draw at sub-pixel resolution; `wall.text` stays characters. `--render-mode` and the tray win

@@ -5,6 +5,29 @@ use crate::convert::Ramp;
 use crate::grid::{Cell, Rgb};
 use crate::render::Render;
 
+/// The strongest backdrop. Even then a block stays dimmer than its glyph
+/// (`backdrop::BLOCK_CAP`).
+pub const MAX_BACKDROP: f32 = 1.0;
+
+/// Overrides from flags or the tray. They win over a style or a mod's choice, and they
+/// survive mod reloads.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub render: Option<Render>,
+    pub backdrop: Option<f32>,
+}
+
+impl Look {
+    pub fn apply(&self, ink: &mut Ink) {
+        if let Some(r) = self.render {
+            ink.render = r;
+        }
+        if let Some(b) = self.backdrop {
+            ink.backdrop = b.clamp(0.0, MAX_BACKDROP);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tint {
     /// The source color as averaged.
@@ -29,6 +52,9 @@ pub struct Ink {
     pub shimmer: f32,
     /// Sub-pixel mode and dithering. The mode is fixed when a scene is built.
     pub render: Render,
+    /// 0..=1: a solid block behind each lit cell, a blurred copy of the glyph colors around
+    /// it scaled by this value. 0 is off.
+    pub backdrop: f32,
 }
 
 impl Default for Ink {
@@ -40,6 +66,7 @@ impl Default for Ink {
             tint: Tint::Vivid,
             shimmer: 0.0,
             render: Render::default(),
+            backdrop: 0.0,
         }
     }
 }
@@ -57,6 +84,7 @@ impl Ink {
                 tint: Tint::Duo { dark: Rgb(70, 82, 100), light: Rgb(236, 242, 255) },
                 shimmer: 0.1,
                 render: Render::default(),
+                backdrop: 0.0,
             },
             "gold" => Self {
                 ramp: Ramp::new(" .,:;+*ox%O@"),
@@ -65,6 +93,7 @@ impl Ink {
                 tint: Tint::Duo { dark: Rgb(110, 70, 12), light: Rgb(255, 214, 120) },
                 shimmer: 0.35,
                 render: Render::default(),
+                backdrop: 0.0,
             },
             "river" => Self {
                 ramp: Ramp::new(" .:-=+xoO0@"),
@@ -73,6 +102,7 @@ impl Ink {
                 tint: Tint::Muted { saturation: 0.55 },
                 shimmer: 0.5,
                 render: Render::default(),
+                backdrop: 0.0,
             },
             "sea" => Self {
                 ramp: Ramp::new(" .:~+ox08@"),
@@ -81,6 +111,7 @@ impl Ink {
                 tint: Tint::Duo { dark: Rgb(24, 64, 74), light: Rgb(180, 245, 232) },
                 shimmer: 0.2,
                 render: Render::default(),
+                backdrop: 0.0,
             },
             _ => return None,
         };
