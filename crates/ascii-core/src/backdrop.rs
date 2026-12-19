@@ -27,9 +27,13 @@ pub struct Backdrop {
 impl Backdrop {
     /// Sets `out[i].bg` for every cell with a non-black `ground[i]` (the glyph color before
     /// pointer glow; black for empty cells, text and particles). `strength` is 0..=1.
-    pub fn fill(&mut self, ground: &[Rgb], size: GridSize, strength: f32, out: &mut [Glyph]) {
+    ///
+    /// `glow` (0..=1) also lets the blurred color spill into empty cells as a soft halo
+    /// around shapes; it follows the same step limit, so it fades out smoothly.
+    pub fn fill(&mut self, ground: &[Rgb], size: GridSize, strength: f32, glow: f32, out: &mut [Glyph]) {
         let k = strength.clamp(0.0, 1.0);
-        if k <= 0.0 {
+        let halo = (glow.clamp(0.0, 1.0) * 3.0).min(1.0);
+        if k <= 0.0 && halo <= 0.0 {
             return;
         }
         let (w, h) = (size.cols as usize, size.rows as usize);
@@ -41,13 +45,14 @@ impl Backdrop {
         blur(&self.b, &mut self.a, w, h, w, 1);
         for (v, c) in self.a.iter_mut().zip(ground) {
             let own = [f32::from(c.0), f32::from(c.1), f32::from(c.2)];
+            let lit = *c != Rgb::default();
             for ch in 0..3 {
-                v[ch] = (v[ch] * k).min(own[ch] * BLOCK_CAP);
+                v[ch] = if lit { (v[ch] * k.max(halo)).min(own[ch] * BLOCK_CAP) } else { v[ch] * halo };
             }
         }
         ease(&mut self.a, w, h);
         for (i, g) in out.iter_mut().enumerate().take(ground.len()) {
-            if ground[i] == Rgb::default() {
+            if ground[i] == Rgb::default() && halo <= 0.0 {
                 continue;
             }
             let [r, gg, b] = self.a[i];
@@ -130,7 +135,7 @@ mod tests {
 
     fn run(ground: &[Rgb], k: f32) -> Vec<Rgb> {
         let mut out = vec![Glyph::default(); ground.len()];
-        Backdrop::default().fill(ground, SIZE, k, &mut out);
+        Backdrop::default().fill(ground, SIZE, k, 0.0, &mut out);
         out.iter().map(|g| g.bg).collect()
     }
 
@@ -163,5 +168,16 @@ mod tests {
         assert!(bg[5].0 > 0 && f32::from(bg[5].0) <= MAX_STEP, "a lone cell gets a faint block: {:?}", bg[5]);
         assert!(bg.iter().enumerate().all(|(i, c)| i == 5 || *c == Rgb::default()), "empty cells stay black");
         assert!(run(&ground, 0.0).iter().all(|c| *c == Rgb::default()), "off");
+    }
+
+    #[test]
+    fn glow_spills_a_fading_halo_into_empty_cells() {
+        let mut ground = vec![Rgb::default(); SIZE.len()];
+        ground[12 + 5] = Rgb(200, 200, 200);
+        let mut out = vec![Glyph::default(); ground.len()];
+        Backdrop::default().fill(&ground, SIZE, 0.0, 1.0, &mut out);
+        let row: Vec<u8> = out[12..24].iter().map(|g| g.bg.0).collect();
+        assert!(row[4] > 0 && row[6] > 0, "neighbors glow: {row:?}");
+        assert!(row[0] < row[4], "and fade with distance: {row:?}");
     }
 }

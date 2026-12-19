@@ -3,6 +3,7 @@
 //! work, and the pacer slows the loop down whenever the user's apps need the machine.
 
 use crate::hook::{self, MouseEvent};
+use crate::lookfile;
 use crate::lowimpact::{self, Load};
 use crate::show::{PointerInput, Show};
 use crate::sources::Input;
@@ -30,6 +31,8 @@ pub struct Config {
     pub ink: Ink,
     pub particles: Option<ParticleSpec>,
     pub look: Look,
+    /// The `look.toml` in use: watched, and applied to pictures, videos and effects.
+    pub look_file: Option<std::path::PathBuf>,
     /// Skip the over-desktop and covered-desktop checks (windowed debug mode).
     pub windowed: bool,
 }
@@ -52,7 +55,7 @@ pub fn spawn(
 
 fn open(cfg: &Config, input: &Input) -> Option<Show> {
     let size = cfg.atlas.grid_for(cfg.rect.2 as u32, cfg.rect.3 as u32);
-    match Show::open(input, size, cfg.atlas.aspect(), &cfg.ink, cfg.particles.as_ref(), cfg.look) {
+    match Show::open(input, size, cfg.atlas.aspect(), &cfg.ink, cfg.particles.as_ref(), cfg.look.clone()) {
         Ok(show) => {
             eprintln!("showing {} on a {}x{} grid", input.label(), size.cols, size.rows);
             crate::settings::save_last(input);
@@ -75,6 +78,7 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
     let mut spare: Vec<u8> = Vec::new();
     let (cw, ch) = cfg.atlas.cell();
     let mut pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
+    let mut look_watch = cfg.look_file.clone().map(lookfile::Watcher::new);
     let mut load = Load::new();
     let mut paused = false;
     let mut visible = true;
@@ -112,6 +116,23 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
                     return;
                 }
                 Err(TryRecvError::Empty) => break,
+            }
+        }
+        if let Some(watch) = &mut look_watch
+            && watch.changed()
+        {
+            // The new look applies to everything but mods, which keep their own style.
+            let mut ink = Ink::default();
+            for e in lookfile::apply(&mut ink, &lookfile::load(watch.path())) {
+                eprintln!("look.toml: {e}");
+            }
+            cfg.ink = ink;
+            if !matches!(current, Input::Mod(_))
+                && let Some(s) = open(&cfg, &current)
+            {
+                show = s;
+                pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
+                eprintln!("look.toml reloaded");
             }
         }
         if started - last_check >= CHECK_EVERY {

@@ -2,7 +2,9 @@
 //! empty, so light carries the picture and black is space.
 
 use crate::convert::Ramp;
+use crate::field::Mouse;
 use crate::grid::{Cell, Rgb};
+use crate::noise::NoiseField;
 use crate::render::Render;
 
 /// The strongest backdrop. Even then a block stays dimmer than its glyph
@@ -11,10 +13,12 @@ pub const MAX_BACKDROP: f32 = 1.0;
 
 /// Overrides from flags or the tray. They win over a style or a mod's choice, and they
 /// survive mod reloads.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
     pub render: Option<Render>,
     pub backdrop: Option<f32>,
+    /// `--set key=value` flags, in order (checked when parsed).
+    pub sets: Vec<(String, crate::knobs::Setting)>,
 }
 
 impl Look {
@@ -24,6 +28,10 @@ impl Look {
         }
         if let Some(b) = self.backdrop {
             ink.backdrop = b.clamp(0.0, MAX_BACKDROP);
+        }
+        for (key, value) in &self.sets {
+            // Checked at parse time, so an error here cannot happen; skip it if it does.
+            let _ = crate::knobs::set(ink, key, value);
         }
     }
 }
@@ -38,6 +46,60 @@ pub enum Tint {
     Muted { saturation: f32 },
     /// Two-tone ramp from `dark` to `light` by level; the source color is ignored.
     Duo { dark: Rgb, light: Rgb },
+}
+
+/// Tone shaping before the glyph is chosen: picture adjustments, then dither tweaks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grade {
+    /// -1..=1, added to the level.
+    pub brightness: f32,
+    /// 0..=3, around mid grey (1 is neutral).
+    pub contrast: f32,
+    /// 0..=1: darkens toward the corners.
+    pub vignette: f32,
+    /// 0..=1: lifts the dark floor, so empty areas get sparse dithered dots.
+    pub bg_dither: f32,
+    /// 0..=1: mixes in the inverted tone.
+    pub inverse_dither: f32,
+    /// 0..=2: how strong the dither pattern is (see `render::quantize`).
+    pub dither_strength: f32,
+}
+
+impl Default for Grade {
+    fn default() -> Self {
+        Self {
+            brightness: 0.0,
+            contrast: 1.0,
+            vignette: 0.0,
+            bg_dither: 0.0,
+            inverse_dither: 0.0,
+            dither_strength: 1.0,
+        }
+    }
+}
+
+impl Grade {
+    /// Brightness, contrast and vignette on a source level. `u`, `v` are the cell's position
+    /// from the center, -1..=1.
+    pub fn adjust(&self, level: f32, u: f32, v: f32) -> f32 {
+        let mut l = (level + self.brightness - 0.5) * self.contrast + 0.5;
+        if self.vignette > 0.0 {
+            l *= 1.0 - self.vignette.clamp(0.0, 1.0) * ((u * u + v * v) * 0.5).min(1.0);
+        }
+        l.clamp(0.0, 1.0)
+    }
+
+    /// Background dots and inverse on a toned value.
+    pub fn finish(&self, tone: f32) -> f32 {
+        let floor = self.bg_dither.clamp(0.0, 1.0) * 0.5;
+        let t = floor + (1.0 - floor) * tone;
+        let k = self.inverse_dither.clamp(0.0, 1.0);
+        t + (1.0 - 2.0 * t) * k
+    }
+
+    pub fn is_neutral(&self) -> bool {
+        *self == Self { dither_strength: self.dither_strength, ..Self::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +117,12 @@ pub struct Ink {
     /// 0..=1: a solid block behind each lit cell, a blurred copy of the glyph colors around
     /// it scaled by this value. 0 is off.
     pub backdrop: f32,
+    pub grade: Grade,
+    pub noise: NoiseField,
+    /// 0..=1: a soft halo of glyph color that spills into the empty cells around shapes.
+    pub glow: f32,
+    /// How the pointer moves glyphs.
+    pub mouse: Mouse,
 }
 
 impl Default for Ink {
@@ -67,6 +135,10 @@ impl Default for Ink {
             shimmer: 0.0,
             render: Render::default(),
             backdrop: 0.0,
+            grade: Grade::default(),
+            noise: NoiseField::default(),
+            glow: 0.0,
+            mouse: Mouse::default(),
         }
     }
 }
@@ -83,8 +155,7 @@ impl Ink {
                 gamma: 1.5,
                 tint: Tint::Duo { dark: Rgb(70, 82, 100), light: Rgb(236, 242, 255) },
                 shimmer: 0.1,
-                render: Render::default(),
-                backdrop: 0.0,
+                ..Self::default()
             },
             "gold" => Self {
                 ramp: Ramp::new(" .,:;+*ox%O@"),
@@ -92,8 +163,7 @@ impl Ink {
                 gamma: 1.3,
                 tint: Tint::Duo { dark: Rgb(110, 70, 12), light: Rgb(255, 214, 120) },
                 shimmer: 0.35,
-                render: Render::default(),
-                backdrop: 0.0,
+                ..Self::default()
             },
             "river" => Self {
                 ramp: Ramp::new(" .:-=+xoO0@"),
@@ -101,8 +171,7 @@ impl Ink {
                 gamma: 1.25,
                 tint: Tint::Muted { saturation: 0.55 },
                 shimmer: 0.5,
-                render: Render::default(),
-                backdrop: 0.0,
+                ..Self::default()
             },
             "sea" => Self {
                 ramp: Ramp::new(" .:~+ox08@"),
@@ -110,8 +179,7 @@ impl Ink {
                 gamma: 1.4,
                 tint: Tint::Duo { dark: Rgb(24, 64, 74), light: Rgb(180, 245, 232) },
                 shimmer: 0.2,
-                render: Render::default(),
-                backdrop: 0.0,
+                ..Self::default()
             },
             _ => return None,
         };
@@ -120,7 +188,7 @@ impl Ink {
 
     /// True when the output changes with time even if the source does not.
     pub fn animates(&self) -> bool {
-        self.shimmer > 0.0
+        self.shimmer > 0.0 || self.noise.is_on()
     }
 
     /// The tone curve: 0 below the threshold, then the gamma curve up to 1.
@@ -139,7 +207,12 @@ impl Ink {
 
     /// The glyph and color for `cell`. `seed` and `t` drive the shimmer.
     pub fn ink(&self, cell: &Cell, seed: u32, t: f32) -> (u8, Rgb) {
-        let mut level = self.tone(cell.level);
+        self.glyph_for(self.tone(cell.level), cell.color, seed, t)
+    }
+
+    /// The glyph and color for an already toned value (0..=1) of source color `src`.
+    pub fn glyph_for(&self, tone: f32, src: Rgb, seed: u32, t: f32) -> (u8, Rgb) {
+        let mut level = tone;
         if level <= 0.0 {
             return (b' ', Rgb::default());
         }
@@ -154,7 +227,7 @@ impl Ink {
             b' ' => self.ramp.glyphs().get(1).copied().unwrap_or(b'.'),
             c => c,
         };
-        (ch, self.color(cell.color, level))
+        (ch, self.color(src, level))
     }
 
     /// The tint for a source color at a toned level.

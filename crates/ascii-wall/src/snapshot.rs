@@ -27,7 +27,7 @@ fn opaque(canvas: &Canvas) -> Vec<u8> {
 pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
     let (w, h) = s.size;
     let size = atlas.grid_for(w, h);
-    let mut show = Show::open(&s.input, size, atlas.aspect(), &s.ink, s.particles.as_ref(), s.look)?;
+    let mut show = Show::open(&s.input, size, atlas.aspect(), &s.ink, s.particles.as_ref(), s.look.clone())?;
     if show.has_video() {
         // Wait for the frames that `seconds` needs, with a decode timeout.
         let deadline = Instant::now() + Duration::from_secs(60);

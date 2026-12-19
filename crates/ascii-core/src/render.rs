@@ -1,6 +1,7 @@
 //! Render modes: how many sub-pixels one cell shows, and how levels become on/off dots.
 //!
-//! `Ascii` is one level per cell, drawn as a ramp glyph. `Blocks` (2x2) and `Braille`
+//! `Ascii` is one level per cell, drawn as a ramp glyph. `DotCross` is one level per cell
+//! too: dots (`. : o O`) carry tone and crosses (`+ x X`) trace edges. `Blocks` (2x2) and `Braille`
 //! (2x4) split each cell into sub-pixels that are each on or off, so edges are 4 or 8
 //! times finer. Dithering decides which sub-pixels are on, so dots also carry tone.
 
@@ -9,16 +10,18 @@
 pub enum Mode {
     #[default]
     Ascii,
+    DotCross,
     Blocks,
     Braille,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Ascii, Mode::Blocks, Mode::Braille];
+    pub const ALL: [Mode; 4] = [Mode::Ascii, Mode::DotCross, Mode::Blocks, Mode::Braille];
 
     pub fn name(self) -> &'static str {
         match self {
             Mode::Ascii => "ascii",
+            Mode::DotCross => "dotcross",
             Mode::Blocks => "blocks",
             Mode::Braille => "braille",
         }
@@ -28,10 +31,15 @@ impl Mode {
         Self::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name))
     }
 
+    /// True for the modes that draw one character per cell.
+    pub fn is_char(self) -> bool {
+        matches!(self, Mode::Ascii | Mode::DotCross)
+    }
+
     /// Sub-pixels per cell: (columns, rows).
     pub fn sub(self) -> (u32, u32) {
         match self {
-            Mode::Ascii => (1, 1),
+            Mode::Ascii | Mode::DotCross => (1, 1),
             Mode::Blocks => (2, 2),
             Mode::Braille => (2, 4),
         }
@@ -40,7 +48,7 @@ impl Mode {
     /// The glyph code for a sub-pixel mask (bit `row * 2 + col` set = on). Ascii has none.
     pub fn code(self, mask: u8) -> u16 {
         match self {
-            Mode::Ascii => u16::from(b' '),
+            Mode::Ascii | Mode::DotCross => u16::from(b' '),
             Mode::Blocks => BLOCK_BASE + u16::from(mask & 0x0f),
             Mode::Braille => BRAILLE_BASE + u16::from(mask),
         }
@@ -69,8 +77,13 @@ impl Dither {
         }
     }
 
+    /// Also takes the common names of Floyd–Steinberg.
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|d| d.name().eq_ignore_ascii_case(name))
+        match name.to_ascii_lowercase().as_str() {
+            "floyd-steinberg" | "floyd_steinberg" | "floyd" | "fs" => Some(Dither::Diffuse),
+            "ordered" => Some(Dither::Bayer),
+            n => Self::ALL.into_iter().find(|d| d.name() == n),
+        }
     }
 }
 
@@ -92,15 +105,18 @@ pub fn bayer(x: u32, y: u32) -> f32 {
 }
 
 /// Turns `levels` (a `w x h` sub-pixel field, 0..=1) into on/off in place: 1.0 or 0.0.
-pub fn dither(levels: &mut [f32], w: usize, h: usize, kind: Dither) {
-    quantize(levels, w, h, kind, 2);
+pub fn dither(levels: &mut [f32], w: usize, h: usize, kind: Dither, strength: f32) {
+    quantize(levels, w, h, kind, 2, strength);
 }
 
 /// Snaps `levels` (a `w x h` field, 0..=1) in place to `steps` evenly spaced values
 /// (0, 1/(steps-1), .. 1). `kind` picks how values between two steps are split: the
 /// nearest step (None), a 4x4 ordered pattern (Bayer) or Floyd–Steinberg error diffusion.
-pub fn quantize(levels: &mut [f32], w: usize, h: usize, kind: Dither, steps: u32) {
+/// `strength` (0..=2) scales the pattern: Bayer's threshold spread, or the share of the
+/// error that diffuses. 0 is plain rounding; 1 is the full algorithm; above 1 is grainier.
+pub fn quantize(levels: &mut [f32], w: usize, h: usize, kind: Dither, steps: u32, strength: f32) {
     let n = steps.max(2) as f32 - 1.0;
+    let s = strength.clamp(0.0, 2.0);
     match kind {
         Dither::None => levels.iter_mut().for_each(|l| *l = (l.clamp(0.0, 1.0) * n).round() / n),
         Dither::Bayer => {
@@ -108,7 +124,7 @@ pub fn quantize(levels: &mut [f32], w: usize, h: usize, kind: Dither, steps: u32
                 for x in 0..w {
                     let l = &mut levels[y * w + x];
                     let v = l.clamp(0.0, 1.0) * n;
-                    let up = v.fract() > bayer(x as u32, y as u32);
+                    let up = v.fract() > 0.5 + (bayer(x as u32, y as u32) - 0.5) * s;
                     *l = (v.floor() + f32::from(u8::from(up))).min(n) / n;
                 }
             }
@@ -120,7 +136,7 @@ pub fn quantize(levels: &mut [f32], w: usize, h: usize, kind: Dither, steps: u32
                     let old = levels[i];
                     let new = (old.clamp(0.0, 1.0) * n).round() / n;
                     levels[i] = new;
-                    let e = old - new;
+                    let e = (old - new) * s;
                     if x + 1 < w {
                         levels[i + 1] += e * 7.0 / 16.0;
                     }
@@ -214,7 +230,7 @@ mod tests {
         for kind in [Dither::Bayer, Dither::Diffuse] {
             let (w, h) = (32, 32);
             let mut f = vec![0.3f32; w * h];
-            dither(&mut f, w, h, kind);
+            dither(&mut f, w, h, kind, 1.0);
             assert!(f.iter().all(|&v| v == 0.0 || v == 1.0));
             let mean = f.iter().sum::<f32>() / (w * h) as f32;
             assert!((mean - 0.3).abs() < 0.03, "{kind:?}: {mean}");
@@ -224,7 +240,7 @@ mod tests {
     #[test]
     fn no_dither_is_a_plain_threshold() {
         let mut f = vec![0.49, 0.5, 0.9, 0.1];
-        dither(&mut f, 2, 2, Dither::None);
+        dither(&mut f, 2, 2, Dither::None, 1.0);
         assert_eq!(f, vec![0.0, 1.0, 1.0, 0.0]);
     }
 
@@ -256,11 +272,23 @@ mod tests {
     fn quantize_snaps_to_steps_and_keeps_the_mean() {
         for kind in [Dither::Bayer, Dither::Diffuse] {
             let mut v = vec![0.3f32; 64 * 64];
-            quantize(&mut v, 64, 64, kind, 5);
+            quantize(&mut v, 64, 64, kind, 5, 1.0);
             assert!(v.iter().all(|l| [0.0, 0.25, 0.5, 0.75, 1.0].contains(l)), "{kind:?}");
             let mean = v.iter().sum::<f32>() / v.len() as f32;
             assert!((mean - 0.3).abs() < 0.02, "{kind:?} mean {mean}");
             assert!(v.contains(&0.25) && v.contains(&0.5), "{kind:?} mixes the two nearest steps");
         }
+    }
+
+    #[test]
+    fn dither_strength_zero_is_plain_rounding_and_aliases_parse() {
+        for kind in [Dither::Bayer, Dither::Diffuse] {
+            let mut v = vec![0.3f32; 16 * 16];
+            quantize(&mut v, 16, 16, kind, 5, 0.0);
+            assert!(v.iter().all(|&l| l == 0.25), "{kind:?}");
+        }
+        assert_eq!(Dither::parse("Floyd-Steinberg"), Some(Dither::Diffuse));
+        assert_eq!(Mode::parse("dotcross"), Some(Mode::DotCross));
+        assert!(Mode::DotCross.is_char() && !Mode::Blocks.is_char());
     }
 }

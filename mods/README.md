@@ -30,7 +30,10 @@ as tall as wide; `circle` corrects for that.
   `mode` (`"ascii"`, `"blocks"`, `"braille"`) and `dither` (`"none"`, `"bayer"`, `"diffuse"`;
   blocks and braille default to `"bayer"`). In blocks and braille, shapes and `wall.shade`
   draw at sub-pixel resolution; `wall.text` stays characters. `--render-mode` and the tray win
-  over the mod's choice.
+  over the mod's choice. `mode = "dotcross"` and every other `look.toml` key also work here:
+  `dither_strength`, `bg_dither`, `inverse_dither`, `brightness`, `contrast`, `vignette`,
+  `color`, `noise`, `noise_direction`, `noise_scale`, `noise_speed`, `glow`, `mouse`,
+  `mouse_strength`, `mouse_radius`, `mouse_spread`.
 - `particles`: `"snow"`, `"sparkle"`, `"dust"`, or a table with `kind`, `count`, `color`,
   `glyphs`, `speed`.
 - `reactions`: `false` turns off the built-in mouse bend and click ripple.

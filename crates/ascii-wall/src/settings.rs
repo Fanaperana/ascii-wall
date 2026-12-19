@@ -2,7 +2,9 @@
 
 use crate::sources::Input;
 use anyhow::{Context, Result, bail};
-use ascii_core::{Dither, EffectKind, Ink, Look, MAX_BACKDROP, Mode, ParticleKind, ParticleSpec, Ramp, Render, Tint};
+use ascii_core::{
+    Dither, EffectKind, Ink, Look, MAX_BACKDROP, Mode, ParticleKind, ParticleSpec, Ramp, Render, Tint, set,
+};
 use std::path::PathBuf;
 
 pub struct Settings {
@@ -11,8 +13,15 @@ pub struct Settings {
     pub fps: u32,
     /// Style for images, video and effects. A mod sets its own.
     pub ink: Ink,
-    /// Render mode and dither from the flags; wins over styles and mods.
+    /// Overrides from the flags; win over styles, `look.toml` and mods.
     pub look: Look,
+    /// Where the look comes from: the default `look.toml`, another file, or none.
+    pub look_choice: LookChoice,
+    /// The `look.toml` in use once resolved (see [`resolve_look`]).
+    pub look_file: Option<PathBuf>,
+    /// True when `--style`, `--natural` or `--classic` set the ink: then `look.toml` is skipped.
+    pub ink_flags: bool,
+    pub font_given: bool,
     pub particles: Option<ParticleSpec>,
     pub windowed: bool,
     /// Headless: write this PNG (last frame) or GIF (animated demo) and exit, with no window.
@@ -21,6 +30,37 @@ pub struct Settings {
     /// Headless: click at this screen point halfway through.
     pub click: Option<(i32, i32)>,
     pub size: (u32, u32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookChoice {
+    Default,
+    File(PathBuf),
+    Off,
+}
+
+/// Reads the chosen `look.toml` into the ink (unless ink flags were given) and its font
+/// size (unless `--font-size` was given). Kept out of `parse` so parsing stays pure.
+pub fn resolve_look(s: &mut Settings) {
+    let path = match &s.look_choice {
+        LookChoice::Default => crate::lookfile::path(),
+        LookChoice::File(p) => Some(p.clone()),
+        LookChoice::Off => None,
+    };
+    let Some(path) = path.filter(|p| p.exists()) else { return };
+    let entries = crate::lookfile::load(&path);
+    if !s.font_given
+        && let Some(f) = crate::lookfile::font_size(&entries)
+    {
+        s.font_size = f;
+    }
+    if s.ink_flags {
+        return;
+    }
+    let mut ink = Ink::default();
+    crate::lookfile::apply(&mut ink, &entries);
+    s.ink = ink;
+    s.look_file = Some(path);
 }
 
 pub const USAGE: &str = "\
@@ -33,7 +73,9 @@ usage: ascii-wall [SOURCE] [options]
   --fps N           frames per second, 1-120 (default 30)
   --natural         draw the source colors as they are
   --classic         use the short ramp \" .:-=+*#%@\"
-  --render-mode M   ascii | blocks (2x2 per cell) | braille (2x4 per cell); overrides mods
+  --render-mode M   ascii | dotcross | blocks (2x2 per cell) | braille (2x4 per cell); overrides mods
+  --set KEY=VALUE   any look.toml setting, e.g. --set noise=0.5 (repeatable; overrides mods)
+  --look FILE|none  read the look from FILE, or ignore look.toml
   --backdrop K      smooth block behind each glyph, always dimmer than it: 0 off .. 1 full
   --dither D        none | bayer | diffuse (default bayer for blocks and braille)
   --windowed        do not attach to the desktop (debug)
@@ -84,6 +126,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         fps: 30,
         ink: Ink::default(),
         look: Look::default(),
+        look_choice: LookChoice::Default,
+        look_file: None,
+        ink_flags: false,
+        font_given: false,
         particles: None,
         windowed: false,
         render: None,
@@ -98,13 +144,35 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         let mut val = || it.next().with_context(|| format!("{a} needs a value"));
         match a.as_str() {
             "-h" | "--help" => bail!("{USAGE}"),
-            "--font-size" => s.font_size = val()?.parse::<f32>()?.clamp(4.0, 96.0),
+            "--font-size" => {
+                s.font_size = val()?.parse::<f32>()?.clamp(4.0, 96.0);
+                s.font_given = true;
+            }
+            "--set" => {
+                let kv = val()?;
+                let (k, v) = kv.split_once('=').with_context(|| format!("--set takes KEY=VALUE, got {kv}"))?;
+                let (k, v) = (k.trim().to_string(), crate::lookfile::value(v.trim()));
+                set(&mut Ink::default(), &k, &v).map_err(|e| anyhow::anyhow!("--set {kv}: {e}"))?;
+                s.look.sets.push((k, v));
+            }
+            "--look" => {
+                let v = val()?;
+                s.look_choice =
+                    if v.eq_ignore_ascii_case("none") { LookChoice::Off } else { LookChoice::File(v.into()) };
+            }
             "--fps" => s.fps = val()?.parse::<u32>()?.clamp(1, 120),
-            "--natural" => s.ink.tint = Tint::Source,
-            "--classic" => s.ink.ramp = Ramp::new(Ramp::CLASSIC),
+            "--natural" => {
+                s.ink.tint = Tint::Source;
+                s.ink_flags = true;
+            }
+            "--classic" => {
+                s.ink.ramp = Ramp::new(Ramp::CLASSIC);
+                s.ink_flags = true;
+            }
             "--style" => {
                 let name = val()?;
                 s.ink = Ink::preset(&name).with_context(|| format!("unknown style {name}"))?;
+                s.ink_flags = true;
             }
             "--particles" => {
                 let name = val()?;
@@ -190,6 +258,12 @@ mod tests {
         assert_eq!(p(&["plasma", "--backdrop", "0.3"]).unwrap().look.backdrop, Some(0.3));
         assert_eq!(p(&["plasma", "--backdrop", "5"]).unwrap().look.backdrop, Some(1.0));
         assert!(p(&["plasma", "--backdrop", "dim"]).is_err());
+        let s = p(&["plasma", "--set", "noise=0.4", "--set", "mode=dotcross", "--look", "none"]).unwrap();
+        assert_eq!(s.look.sets.len(), 2);
+        assert_eq!(s.look_choice, LookChoice::Off);
+        assert!(p(&["plasma", "--set", "noise=lots"]).is_err());
+        assert!(p(&["plasma", "--set", "nosie=1"]).is_err());
+        assert!(p(&["plasma", "--style", "gold"]).unwrap().ink_flags);
         assert!(p(&["plasma", "--render-mode", "pixels"]).is_err());
     }
 

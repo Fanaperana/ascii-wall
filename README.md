@@ -74,6 +74,26 @@ cargo run --release -p ascii-wall -- C:\Videos\waves.mp4 --style sea
 cargo run --release -p ascii-wall -- plasma
 ```
 
+### Your look: `look.toml`
+
+Pictures, videos and effects follow `%APPDATA%\ascii-wall\look.toml`. Save the file and
+the wallpaper updates in less than a second (tray: **Edit look**). The default is a
+**Dot Cross** look: dots carry the tone, crosses trace the edges, and a slow **noise field**
+drifts over the picture so a still photo moves.
+
+```toml
+mode = "dotcross"          # ascii | dotcross | blocks | braille
+dither = "floyd-steinberg" # none | bayer | floyd-steinberg
+dither_strength = 1.05     # also bg_dither, inverse_dither
+brightness = -0.2          # also contrast, vignette
+color = "grayscale"        # full | vivid | grayscale | matrix | amber | "#rrggbb"
+noise = 0.55               # noise field: noise_direction, noise_scale, noise_speed
+mouse = "push"             # push | attract | off: mouse_strength, mouse_radius, mouse_spread
+```
+
+The seeded file lists every key with its range. `--set KEY=VALUE` sets any key for one run,
+and a mod's `style` table takes the same keys. `--look none` ignores the file.
+
 ### Render modes
 
 ```powershell
@@ -88,7 +108,7 @@ cargo run --release -p ascii-wall -- C:\Pictures\forest.jpg --backdrop 0.6
 `--backdrop` (0 to 1) puts a smooth block behind each character: 0.3 is a faint glow, 1 is
 the strongest. A block never outshines its character. The tray has it under **Backdrop**.
 
-`--render-mode` is `ascii` (default), `blocks` or `braille`. `--dither` is `none`, `bayer`
+`--render-mode` is `ascii`, `dotcross`, `blocks` or `braille`. `--dither` is `none`, `bayer`
 (a regular pattern, the default for blocks and braille) or `diffuse` (a grain, Floyd–Steinberg).
 In ASCII mode, dither draws with five tones (a space and four glyphs), so the pattern shows. The tray has the same choices under **Render**.
 

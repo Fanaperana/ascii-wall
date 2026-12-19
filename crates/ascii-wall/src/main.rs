@@ -6,6 +6,7 @@
 mod desktop;
 mod engine;
 mod hook;
+mod lookfile;
 mod lowimpact;
 mod mods;
 mod settings;
@@ -56,7 +57,9 @@ fn main() {
 
 fn run() -> Result<()> {
     mods::seed();
-    let settings = settings::parse(std::env::args().skip(1))?;
+    lookfile::seed();
+    let mut settings = settings::parse(std::env::args().skip(1))?;
+    settings::resolve_look(&mut settings);
     if let Some(out) = settings.render.clone() {
         return snapshot::render(&settings, &atlas(settings.font_size, 1.0)?, &out);
     }
@@ -78,7 +81,8 @@ fn run() -> Result<()> {
                     atlas,
                     fps: settings.fps,
                     ink: settings.ink.clone(),
-                    look: settings.look,
+                    look: settings.look.clone(),
+                    look_file: settings.look_file.clone(),
                     particles: settings.particles.clone(),
                     windowed: settings.windowed,
                 };

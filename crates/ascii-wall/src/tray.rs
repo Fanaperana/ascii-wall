@@ -46,6 +46,7 @@ fn menu(paused: bool) -> Vec<TrayItem> {
             BACKDROPS.iter().map(|(id, label, _)| TrayItem::action(format!("backdrop:{id}"), *label)),
         ),
         TrayItem::action("open", "Open image, video or mod…"),
+        TrayItem::action("edit-look", "Edit look (look.toml)…"),
         TrayItem::Separator,
         TrayItem::check("pause", "Pause", paused),
         TrayItem::action("quit", "Quit"),
@@ -53,10 +54,11 @@ fn menu(paused: bool) -> Vec<TrayItem> {
 }
 
 /// Tray render choices: id, label, override (None follows the style or mod).
-const LOOKS: [(&str, &str, Option<Render>); 7] = [
+const LOOKS: [(&str, &str, Option<Render>); 8] = [
     ("auto", "As the style or mod says", None),
     ("ascii", "ASCII", Some(Render { mode: Mode::Ascii, dither: Dither::None })),
     ("ascii-dither", "ASCII, dithered", Some(Render { mode: Mode::Ascii, dither: Dither::Bayer })),
+    ("dotcross", "Dot Cross", Some(Render { mode: Mode::DotCross, dither: Dither::Diffuse })),
     ("blocks", "Blocks (2x2)", Some(Render { mode: Mode::Blocks, dither: Dither::Bayer })),
     ("blocks-grain", "Blocks, fine grain", Some(Render { mode: Mode::Blocks, dither: Dither::Diffuse })),
     ("braille", "Braille dots (2x4)", Some(Render { mode: Mode::Braille, dither: Dither::Bayer })),
@@ -115,6 +117,13 @@ pub fn start(commands: Sender<Command>) -> Option<Arc<Mutex<Option<Tray>>>> {
         let Ok(tx) = commands.lock().map(|c| c.clone()) else { return };
         match id.as_str() {
             "open" => pick_file(tx),
+            "edit-look" => {
+                // Saving the file applies it: the engine watches it.
+                if let Some(path) = crate::lookfile::path() {
+                    crate::lookfile::seed();
+                    let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+                }
+            }
             "pause" => {
                 let now = !paused.fetch_xor(true, Ordering::Relaxed);
                 let _ = tx.send(Command::SetPaused(now));

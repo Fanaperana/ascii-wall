@@ -6,3 +6,7 @@
 - Mod API: let a mod read the source image's cells (for example to make particles follow edges).
 - Tray: show the current mod's error and a "Reload" item.
 - TypeScript mods (PsychoScript supports TS sources).
+- Per-glyph glow (a blurred halo drawn under each character, like a text shadow); the `glow` key is cell-sized blocks today.
+- Slice 2 art styles: halftone, line, particles, terminal, retro.
+- Character spacing and opacity settings.
+- README image for the Dot Cross look: needs a photo we own (it shows best on a photo with a clear subject).

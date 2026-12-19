@@ -15,6 +15,49 @@ struct Ripple {
     age: f32,
 }
 
+/// What the pointer does to the glyphs around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseMode {
+    #[default]
+    Push,
+    Attract,
+    /// No bend and no glow from the cursor (clicks still ripple).
+    Off,
+}
+
+impl MouseMode {
+    pub const ALL: [MouseMode; 3] = [MouseMode::Push, MouseMode::Attract, MouseMode::Off];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MouseMode::Push => "push",
+            MouseMode::Attract => "attract",
+            MouseMode::Off => "off",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mouse {
+    pub mode: MouseMode,
+    /// 0..=4: 1 is the default push.
+    pub strength: f32,
+    /// Reach, in cell widths.
+    pub radius: f32,
+    /// 0.25..=4: how far the force keeps its strength toward the edge (1 is a smooth falloff).
+    pub spread: f32,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self { mode: MouseMode::Push, strength: 1.0, radius: 9.0, spread: 1.0 }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct FieldTuning {
     /// Cursor influence radius, in cell widths.
@@ -27,18 +70,39 @@ pub struct FieldTuning {
     pub ripple_speed: f32,
     pub ripple_life: f32,
     pub ripple_width: f32,
+    /// Cursor force falls off as `(1 - d / radius) ^ falloff`.
+    pub falloff: f32,
 }
 
 impl Default for FieldTuning {
     fn default() -> Self {
         Self {
             radius: 9.0,
-            push: 260.0,
+            push: BASE_PUSH,
             spring: 90.0,
             damping: 12.0,
             ripple_speed: 45.0,
             ripple_life: 1.6,
             ripple_width: 2.5,
+            falloff: 2.0,
+        }
+    }
+}
+
+impl FieldTuning {
+    /// The default tuning with the cursor set by `mouse` (attract is a negative push).
+    pub fn with_mouse(mouse: Mouse) -> Self {
+        let base = Self::default();
+        let sign = match mouse.mode {
+            MouseMode::Push => 1.0,
+            MouseMode::Attract => -1.0,
+            MouseMode::Off => 0.0,
+        };
+        Self {
+            radius: if mouse.mode == MouseMode::Off { 0.0 } else { mouse.radius.clamp(1.0, 200.0) },
+            push: base.push * sign * mouse.strength.clamp(0.0, 4.0),
+            falloff: 2.0 / mouse.spread.clamp(0.25, 4.0),
+            ..base
         }
     }
 }
@@ -60,6 +124,8 @@ pub struct Field {
 }
 
 const MAX_RIPPLES: usize = 8;
+/// The default push, the unit for cursor and script strengths.
+const BASE_PUSH: f32 = 260.0;
 const REST: f32 = 0.002;
 
 impl Field {
@@ -81,6 +147,10 @@ impl Field {
             pushes: Vec::new(),
             active: false,
         }
+    }
+
+    pub fn set_tuning(&mut self, tuning: FieldTuning) {
+        self.tuning = tuning;
     }
 
     pub fn size(&self) -> GridSize {
@@ -133,16 +203,18 @@ impl Field {
                 let (cx, cy) = (col as f32 + 0.5, row as f32 + 0.5);
                 let mut force = [0.0f32; 2];
                 let mut glow = 0.0f32;
-                let cursor = self.pointer.map(|p| (p, t.radius, 1.0));
+                // Script pushes keep their own sign: they scale the default push, not the
+                // cursor's (which attract may flip).
+                let cursor = self.pointer.map(|p| (p, t.radius, t.push / BASE_PUSH));
                 for (p, radius, strength) in cursor.into_iter().chain(self.pushes.iter().copied()) {
                     let (dx, dy) = (cx - p.col, (cy - p.row) * self.aspect);
                     let d = (dx * dx + dy * dy).sqrt();
                     if d < radius {
                         let k = 1.0 - d / radius;
-                        let k2 = k * k * strength;
+                        let k2 = k.powf(t.falloff) * strength;
                         let inv = 1.0 / d.max(0.3);
-                        force[0] += dx * inv * t.push * k2;
-                        force[1] += dy * inv * t.push * k2 / self.aspect;
+                        force[0] += dx * inv * BASE_PUSH * k2;
+                        force[1] += dy * inv * BASE_PUSH * k2 / self.aspect;
                         glow = glow.max(k2.abs() * 0.6);
                     }
                 }
@@ -155,8 +227,8 @@ impl Field {
                     let k = band * fade;
                     if k > 0.01 {
                         let inv = 1.0 / d.max(0.3);
-                        force[0] += dx * inv * t.push * 1.5 * k;
-                        force[1] += dy * inv * t.push * 1.5 * k / self.aspect;
+                        force[0] += dx * inv * BASE_PUSH * 1.5 * k;
+                        force[1] += dy * inv * BASE_PUSH * 1.5 * k / self.aspect;
                         glow = glow.max(k);
                     }
                 }
@@ -237,5 +309,21 @@ mod tests {
         f.set_pointer(Some(Pointer { col: 20.0, row: 10.0 }));
         f.step(10.0);
         assert!(f.offset(idx(21, 10))[0].abs() < 5.0);
+    }
+
+    #[test]
+    fn attract_pulls_neighbours_in_and_off_leaves_them() {
+        let mouse = |mode| Mouse { mode, ..Mouse::default() };
+        let mut f = Field::with_tuning(SIZE, 2.0, FieldTuning::with_mouse(mouse(MouseMode::Attract)));
+        f.set_pointer(Some(Pointer { col: 20.0, row: 10.0 }));
+        for _ in 0..30 {
+            f.step(1.0 / 60.0);
+        }
+        assert!(f.offset(idx(23, 9))[0] < -0.1, "pulled left toward the cursor: {:?}", f.offset(idx(23, 9)));
+        let mut f = Field::with_tuning(SIZE, 2.0, FieldTuning::with_mouse(mouse(MouseMode::Off)));
+        f.set_pointer(Some(Pointer { col: 20.0, row: 10.0 }));
+        f.step(1.0 / 60.0);
+        assert_eq!(f.offset(idx(21, 10)), [0.0, 0.0]);
+        assert_eq!(MouseMode::parse("Attract"), Some(MouseMode::Attract));
     }
 }

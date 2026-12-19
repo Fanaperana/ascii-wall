@@ -2,18 +2,20 @@
 //! field, particles and the script overlay, composed into the glyph list the renderer draws.
 
 use crate::backdrop::Backdrop;
+use crate::convert::Ramp;
 use crate::convert::{convert, stretch};
 use crate::draw::{Cmd, Overlay};
 use crate::effects::{Effect, EffectKind};
-use crate::field::{Field, Pointer};
+use crate::field::{Field, FieldTuning, Pointer};
 use crate::frame::RgbaFrame;
 use crate::grid::{Cell, Grid, GridSize, Rgb};
 use crate::particles::{ParticleKind, ParticleSpec, Particles};
 use crate::render::{Dither, Mode, dither, quantize};
+use crate::style::Ink;
+use crate::tone::{DOT_RAMP, Toner};
 
 /// Tones in dithered ASCII: space plus four glyphs. Fewer steps make a bolder pattern.
 const ASCII_DITHER_STEPS: u32 = 5;
-use crate::style::Ink;
 
 pub enum Source {
     /// Nothing under the overlay and particles (a script draws everything).
@@ -69,6 +71,7 @@ pub struct Scene {
     /// Each cell's glyph color before pointer glow, black where no backdrop belongs.
     ground: Vec<Rgb>,
     backdrop: Backdrop,
+    toner: Toner,
     clock: f32,
     dirty: bool,
 }
@@ -95,10 +98,10 @@ impl Scene {
             aspect,
             mode,
             body,
-            fine: if mode == Mode::Ascii { Vec::new() } else { vec![0.0; res.len()] },
+            fine: if mode.is_char() { Vec::new() } else { vec![0.0; res.len()] },
             base,
-            field: Field::new(size, aspect),
-            ink,
+            field: Field::with_tuning(size, aspect, FieldTuning::with_mouse(ink.mouse)),
+            ink: for_mode(ink, mode),
             particles: None,
             sparks: Particles::new(ParticleSpec::new(ParticleKind::Spark), size),
             overlay: Overlay::with_sub(size, mode.sub()),
@@ -109,6 +112,7 @@ impl Scene {
             levels: vec![0.0; size.len()],
             ground: vec![Rgb::default(); size.len()],
             backdrop: Backdrop::default(),
+            toner: Toner::default(),
             clock: 0.0,
             dirty: true,
         }
@@ -127,8 +131,8 @@ impl Scene {
     /// Changes the ink. The sub-pixel mode stays the one the scene was built with, because
     /// the source was sampled at that resolution; dithering does change.
     pub fn set_ink(&mut self, ink: Ink) {
-        self.ink = ink;
-        self.ink.render.mode = self.mode;
+        self.field.set_tuning(FieldTuning::with_mouse(ink.mouse));
+        self.ink = for_mode(ink, self.mode);
         self.dirty = true;
     }
 
@@ -235,11 +239,13 @@ impl Scene {
     }
 
     fn compose(&mut self) {
-        match self.mode {
-            Mode::Ascii => self.compose_ascii(),
-            _ => self.compose_fine(),
+        self.toner.prepare(&self.ink, self.size, self.aspect, self.clock);
+        if self.mode.is_char() {
+            self.compose_ascii();
+        } else {
+            self.compose_fine();
         }
-        self.backdrop.fill(&self.ground, self.size, self.ink.backdrop, &mut self.out);
+        self.backdrop.fill(&self.ground, self.size, self.ink.backdrop, self.ink.glow, &mut self.out);
         self.compose_particles();
     }
 
@@ -247,24 +253,35 @@ impl Scene {
         let white = Rgb(255, 255, 255);
         let t = self.clock;
         let cols = self.size.cols;
-        // Dithered ASCII uses only ASCII_DITHER_STEPS tones (space plus a few glyphs from
-        // across the ramp), so gradients become a visible pattern of those glyphs, the way
-        // blocks and braille show a pattern of dots.
-        let dithered = self.ink.render.dither != Dither::None;
-        if dithered {
-            self.fine.resize(self.size.len(), 0.0);
-            for (i, (f, cell)) in self.fine.iter_mut().zip(self.base.cells()).enumerate() {
-                *f = self.ink.tone((cell.level + self.field.glow(i) * 0.45).min(1.0));
-            }
-            let rows = self.size.rows as usize;
-            quantize(&mut self.fine, cols as usize, rows, self.ink.render.dither, ASCII_DITHER_STEPS);
+        // Every cell's tone through the shared pipeline. Dithered ASCII and Dot Cross then
+        // keep only ASCII_DITHER_STEPS tones (space plus four glyphs), so gradients become a
+        // visible pattern of those glyphs, the way blocks and braille show dots.
+        let size = self.size;
+        self.fine.resize(size.len(), 0.0);
+        for (i, (f, cell)) in self.fine.iter_mut().zip(self.base.cells()).enumerate() {
+            let level = (cell.level + self.field.glow(i) * 0.45).min(1.0);
+            let (col, row) = ((i as u32 % cols) as f32 + 0.5, (i as u32 / cols) as f32 + 0.5);
+            *f = self.toner.tone(&self.ink, level, i, col, row, size);
+        }
+        let dotcross = self.mode == Mode::DotCross;
+        if dotcross {
+            self.toner.find_edges(&self.fine, size);
+        }
+        if dotcross || self.ink.render.dither != Dither::None {
+            let (w, h) = (cols as usize, size.rows as usize);
+            quantize(&mut self.fine, w, h, self.ink.render.dither, ASCII_DITHER_STEPS, self.ink.grade.dither_strength);
         }
         for (i, cell) in self.base.cells().iter().enumerate() {
             let glow = self.field.glow(i);
-            let level = if dithered { self.ink.untone(self.fine[i]) } else { (cell.level + glow * 0.45).min(1.0) };
-            let lit = Cell { level, color: cell.color };
-            let (mut ch, mut color) = self.ink.ink(&lit, i as u32, t);
-            let mut level = if ch == b' ' { 0.0 } else { lit.level };
+            let tone = self.fine[i];
+            let (mut ch, mut color) = self.ink.glyph_for(tone, cell.color, i as u32, t);
+            if dotcross
+                && ch != b' '
+                && let Some(x) = self.toner.cross(i)
+            {
+                ch = x;
+            }
+            let mut level = if ch == b' ' { 0.0 } else { tone };
             let mark = self.overlay.get(i);
             if mark.ch != 0 {
                 (ch, color, level) = (mark.ch, mark.color.unwrap_or(white), 1.0);
@@ -296,11 +313,13 @@ impl Scene {
         for (j, f) in self.fine.iter_mut().enumerate() {
             let (fx, fy) = (j % fw, j / fw);
             let i = (fy as u32 / sy * cols + fx as u32 / sx) as usize;
-            let base = self.ink.tone((cells[j].level + self.field.glow(i) * 0.45).min(1.0));
+            let level = (cells[j].level + self.field.glow(i) * 0.45).min(1.0);
+            let (col, row) = ((fx as f32 + 0.5) / sx as f32, (fy as f32 + 0.5) / sy as f32);
+            let base = self.toner.tone(&self.ink, level, i, col, row, self.size);
             let mark = self.overlay.shape(j);
             *f = if mark.level > 0.0 { base.max(self.ink.tone(mark.level)) } else { base };
         }
-        dither(&mut self.fine, fw, (rows * sy) as usize, self.ink.render.dither);
+        dither(&mut self.fine, fw, (rows * sy) as usize, self.ink.render.dither, self.ink.grade.dither_strength);
         for row in 0..rows {
             for col in 0..cols {
                 let i = (row * cols + col) as usize;
@@ -365,6 +384,15 @@ impl Scene {
         }
         self.sparks.dots(size, &mut dot);
     }
+}
+
+/// Dot Cross draws its tones with its own dot ramp, whatever the ink's ramp is.
+fn for_mode(mut ink: Ink, mode: Mode) -> Ink {
+    ink.render.mode = mode;
+    if mode == Mode::DotCross {
+        ink.ramp = Ramp::new(DOT_RAMP);
+    }
+    ink
 }
 
 /// The source grid for `mode`: `size` times the sub-pixels per cell, and the aspect of
@@ -514,6 +542,38 @@ mod tests {
         let mut s = Scene::new(Source::Still(solid([0, 0, 0, 255])), SIZE, 2.0, ink);
         s.step(0.1);
         assert!(s.glyphs().iter().all(|g| g.bg == Rgb::default()), "empty cells stay black");
+    }
+
+    #[test]
+    fn dot_cross_draws_dots_for_tone_and_crosses_on_edges() {
+        // Left half white, right half black: dots on the left, crosses along the border.
+        let mut px = Vec::new();
+        for _y in 0..8 {
+            for x in 0..8 {
+                px.extend_from_slice(if x < 4 { &[255, 255, 255, 255] } else { &[0, 0, 0, 255] });
+            }
+        }
+        let frame = RgbaFrame::new(8, 8, px).unwrap();
+        let ink = Ink { render: crate::render::Render { mode: Mode::DotCross, dither: Dither::Diffuse }, ..plain() };
+        let mut s = Scene::new(Source::Still(frame), SIZE, 2.0, ink);
+        s.step(0.1);
+        let row: String =
+            s.glyphs()[5 * SIZE.cols as usize..6 * SIZE.cols as usize].iter().map(|g| char::from(g.ch as u8)).collect();
+        assert!(row.starts_with("OOO"), "bright side is full dots: {row:?}");
+        assert!(row.contains('X') || row.contains('x') || row.contains('+'), "edge has a cross: {row:?}");
+        assert!(row.ends_with("   "), "dark side empty: {row:?}");
+    }
+
+    #[test]
+    fn noise_field_animates_a_still_picture() {
+        let ink = Ink { noise: crate::noise::NoiseField { strength: 0.8, ..Default::default() }, ..plain() };
+        let mut s = Scene::new(Source::Still(solid([128, 128, 128, 255])), SIZE, 2.0, ink);
+        s.step(0.1);
+        let first: Vec<u16> = s.glyphs().iter().map(|g| g.ch).collect();
+        assert!(s.step(1.5), "keeps redrawing");
+        let later: Vec<u16> = s.glyphs().iter().map(|g| g.ch).collect();
+        assert_ne!(first, later, "the pattern moved");
+        assert!(first.iter().collect::<std::collections::HashSet<_>>().len() > 2, "a flat grey varies under noise");
     }
 
     #[test]

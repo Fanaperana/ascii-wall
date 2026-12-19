@@ -3,6 +3,7 @@
 
 use crate::value::Value;
 use ascii_core::{Cmd, Dither, EffectKind, Ink, MAX_CMDS, Mode, ParticleKind, ParticleSpec, Ramp, Rgb, Tint};
+use ascii_core::{Setting, set};
 use std::path::{Path, PathBuf};
 
 /// What a mod's `setup` returns.
@@ -47,6 +48,9 @@ pub fn color(v: &Value) -> Option<Rgb> {
     }
 }
 
+/// Style keys decoded above with their own rules (mode picks a default dither, and so on).
+const HANDLED: [&str; 7] = ["ramp", "threshold", "gamma", "shimmer", "mode", "backdrop", "dither"];
+
 fn ink(v: &Value) -> Result<Ink, String> {
     if let Some(name) = v.str() {
         return Ink::preset(name).ok_or_else(|| format!("unknown style '{name}'"));
@@ -71,8 +75,9 @@ fn ink(v: &Value) -> Result<Ink, String> {
         ink.shimmer = s.clamp(0.0, 1.0);
     }
     if let Some(m) = v.get("mode").str() {
-        ink.render.mode = Mode::parse(m).ok_or_else(|| format!("unknown mode '{m}': use ascii, blocks or braille"))?;
-        if ink.render.mode != Mode::Ascii {
+        ink.render.mode =
+            Mode::parse(m).ok_or_else(|| format!("unknown mode '{m}': use ascii, dotcross, blocks or braille"))?;
+        if !ink.render.mode.is_char() {
             ink.render.dither = Dither::Bayer;
         }
     }
@@ -95,6 +100,18 @@ fn ink(v: &Value) -> Result<Ink, String> {
             ink.tint = Tint::Duo { dark: dark.ok_or("bad tint color")?, light: light.ok_or("bad tint color")? };
         }
         other => return Err(format!("bad tint {other:?}: use \"source\", \"vivid\", {{muted=0.5}} or two colors")),
+    }
+    // Every other look key goes through the shared setter, so mods, look.toml and --set
+    // accept the same names and ranges.
+    for key in ascii_core::KEYS.iter().filter(|k| !HANDLED.contains(k)) {
+        let setting = match v.get(key) {
+            Value::Nil => continue,
+            Value::Num(n) => Setting::Num(*n as f32),
+            Value::Str(s) => Setting::Text(s.clone()),
+            Value::Bool(b) => Setting::Bool(*b),
+            other => return Err(format!("bad {key} {other:?}")),
+        };
+        set(&mut ink, key, &setting)?;
     }
     Ok(ink)
 }
@@ -270,6 +287,9 @@ mod tests {
         let c = style(vec![("mode", s("blocks")), ("dither", s("diffuse"))]).unwrap();
         assert_eq!((c.ink.render.mode, c.ink.render.dither), (Mode::Blocks, Dither::Diffuse));
         assert!(style(vec![("mode", s("pixels"))]).is_err());
+        let c = style(vec![("noise", n(0.5)), ("noise_direction", s("down")), ("color", s("amber"))]).unwrap();
+        assert_eq!(c.ink.noise.strength, 0.5);
+        assert!(style(vec![("noise_direction", s("sideways"))]).is_err());
         assert!(style(vec![("dither", s("noise"))]).is_err());
     }
 
