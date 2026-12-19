@@ -33,10 +33,10 @@ impl Toner {
         for gy in 0..gh {
             for gx in 0..gw {
                 let (col, row) = ((gx * step) as f32 + 0.5, (gy * step) as f32 + 0.5);
-                self.coarse.push(ink.noise.factor(col, row, aspect, t));
+                self.coarse.push(ink.noise.offset(col, row, aspect, t));
             }
         }
-        self.noise.resize(w * h, 1.0);
+        self.noise.resize(w * h, 0.0);
         let inv = 1.0 / step as f32;
         for y in 0..h {
             let (gy, fy) = (y / step, (y % step) as f32 * inv);
@@ -55,11 +55,11 @@ impl Toner {
     pub fn tone(&self, ink: &Ink, level: f32, cell: usize, col: f32, row: f32, size: GridSize) -> f32 {
         let u = col / size.cols as f32 * 2.0 - 1.0;
         let v = row / size.rows as f32 * 2.0 - 1.0;
-        // The noise multiplies after the bg floor, so it also moves the dots in empty areas:
+        // The noise adds after the bg floor, so it also moves the dots in empty areas:
         // the field covers the whole screen, not only the lit parts of the picture.
         let mut t = ink.grade.floor(ink.tone(ink.grade.adjust(level, u, v)));
         if let Some(f) = self.noise.get(cell) {
-            t *= f;
+            t += f;
         }
         ink.grade.invert(t.clamp(0.0, 1.0))
     }
@@ -158,9 +158,9 @@ mod tests {
         let worst = (0..size.len())
             .map(|i| {
                 let (c, r) = ((i % 90) as f32 + 0.5, (i / 90) as f32 + 0.5);
-                (t.noise[i] - ink.noise.factor(c, r, 2.0, 3.0)).abs()
+                (t.noise[i] - ink.noise.offset(c, r, 2.0, 3.0)).abs()
             })
             .fold(0.0f32, f32::max);
-        assert!(worst < 0.06, "interpolation error {worst}");
+        assert!(worst < 0.03, "interpolation error {worst}");
     }
 }

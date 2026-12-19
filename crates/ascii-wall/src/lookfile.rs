@@ -32,7 +32,7 @@ backdrop = 0.0           # 0..1: smooth block behind each glyph
 noise = 0.45             # 0..1, 0 is off
 noise_direction = "down" # up | down | left | right | up-left | up-right | down-left | down-right
 noise_scale = 24         # feature size, in cells
-noise_speed = 0.5        # 0..20
+noise_speed = 0.5        # 0..20, 1 = one feature per 2 s
 
 # Mouse: push | attract | off
 mouse = "push"

@@ -1,5 +1,5 @@
-//! The noise field: slow value noise that drifts across the grid and scales each cell's
-//! tone, so a still picture breathes and moves. Pure function of position and time.
+//! The noise field: Perlin (gradient) noise that flows across the grid in one direction and
+//! scales each cell's tone, so a still picture moves. Pure function of position and time.
 
 use crate::style::hash;
 
@@ -64,12 +64,12 @@ impl Direction {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoiseField {
-    /// 0..=1: how far the noise scales a tone (0 is off, 0.5 is 0.5x to 1.5x).
+    /// 0..=1: how far the noise moves a tone (0 is off, 0.5 is -0.25 to +0.25).
     pub strength: f32,
     pub direction: Direction,
     /// Size of one noise feature, in cell widths.
     pub scale: f32,
-    /// Drift, in noise features per 4 seconds (1 is a slow drift).
+    /// Flow, in noise features per 2 seconds (1 is a calm flow).
     pub speed: f32,
 }
 
@@ -84,29 +84,35 @@ impl NoiseField {
         self.strength > 0.0
     }
 
-    /// The tone multiplier at cell (col, row) at time `t`: 1 - strength .. 1 + strength.
+    /// The tone offset at cell (col, row) at time `t`: -strength/2 .. +strength/2. An offset,
+    /// not a multiplier, so the field also shows as waves of dots where the picture is black.
     /// `aspect` is cell height / width, so features are round on screen.
-    pub fn factor(&self, col: f32, row: f32, aspect: f32, t: f32) -> f32 {
+    pub fn offset(&self, col: f32, row: f32, aspect: f32, t: f32) -> f32 {
         let n = self.sample(col, row, aspect, t);
-        1.0 + self.strength.clamp(0.0, 1.0) * (2.0 * n - 1.0)
+        self.strength.clamp(0.0, 1.0) * (n - 0.5)
     }
 
-    /// Noise in 0..=1: two octaves of value noise, drifting and slowly changing shape.
+    /// Noise in 0..=1: two octaves of Perlin noise. Both octaves flow the same way, and the
+    /// shape changes only slowly, so the eye reads one directed flow, not a boil.
     pub fn sample(&self, col: f32, row: f32, aspect: f32, t: f32) -> f32 {
         let scale = self.scale.max(1.0);
         let [dx, dy] = self.direction.vector();
-        let drift = t * self.speed * 0.25;
+        let drift = t * self.speed * FLOW;
         let (x, y) = (col / scale - dx * drift, row * aspect / scale - dy * drift);
-        let z = t * self.speed * 0.08;
-        let a = value3(x, y, z);
-        let b = value3(x * 2.03 + 17.1, y * 2.03 - 9.4, z * 1.7);
-        // Stretch the middle of the range: value noise rarely reaches its ends.
-        ((a * 0.67 + b * 0.33 - 0.5) * 1.6 + 0.5).clamp(0.0, 1.0)
+        let z = t * self.speed * 0.04;
+        let a = perlin3(x, y, z);
+        let b = perlin3(x * 2.03 + 17.1, y * 2.03 - 9.4, z * 1.7);
+        // Perlin output is about -0.7..0.7 in practice; stretch it to use the range.
+        (0.5 + (a * 0.7 + b * 0.3) * 0.85).clamp(0.0, 1.0)
     }
 }
 
-fn smooth(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
+/// Noise features per second at speed 1.
+pub const FLOW: f32 = 0.5;
+
+/// Perlin's quintic fade: no visible grid lines, unlike a cubic.
+fn fade(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
 fn lattice(x: i32, y: i32, z: i32) -> f32 {
@@ -117,17 +123,40 @@ fn lattice(x: i32, y: i32, z: i32) -> f32 {
     )
 }
 
-fn value3(x: f32, y: f32, z: f32) -> f32 {
+/// The dot product of a lattice gradient (one of Perlin's 12 cube-edge vectors) and the
+/// offset from that lattice point.
+fn grad(ix: i32, iy: i32, iz: i32, x: f32, y: f32, z: f32) -> f32 {
+    let h = (lattice(ix, iy, iz) * 12.0) as u32 % 12;
+    match h {
+        0 => x + y,
+        1 => -x + y,
+        2 => x - y,
+        3 => -x - y,
+        4 => x + z,
+        5 => -x + z,
+        6 => x - z,
+        7 => -x - z,
+        8 => y + z,
+        9 => -y + z,
+        10 => y - z,
+        _ => -y - z,
+    }
+}
+
+/// 3D gradient noise, about -1..1.
+fn perlin3(x: f32, y: f32, z: f32) -> f32 {
     let (x0, y0, z0) = (x.floor(), y.floor(), z.floor());
-    let (fx, fy, fz) = (smooth(x - x0), smooth(y - y0), smooth(z - z0));
+    let (rx, ry, rz) = (x - x0, y - y0, z - z0);
+    let (u, v, w) = (fade(rx), fade(ry), fade(rz));
     let (ix, iy, iz) = (x0 as i32, y0 as i32, z0 as i32);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-    let plane = |z: i32| {
-        let top = lerp(lattice(ix, iy, z), lattice(ix + 1, iy, z), fx);
-        let bottom = lerp(lattice(ix, iy + 1, z), lattice(ix + 1, iy + 1, z), fx);
-        lerp(top, bottom, fy)
+    let plane = |dz: i32| {
+        let (k, z) = (iz + dz, rz - dz as f32);
+        let top = lerp(grad(ix, iy, k, rx, ry, z), grad(ix + 1, iy, k, rx - 1.0, ry, z), u);
+        let bottom = lerp(grad(ix, iy + 1, k, rx, ry - 1.0, z), grad(ix + 1, iy + 1, k, rx - 1.0, ry - 1.0, z), u);
+        lerp(top, bottom, v)
     };
-    lerp(plane(iz), plane(iz + 1), fz)
+    lerp(plane(0), plane(1), w)
 }
 
 #[cfg(test)]
@@ -143,16 +172,16 @@ mod tests {
         let (lo, hi) = samples.iter().fold((1.0f32, 0.0f32), |(l, h), &s| (l.min(s), h.max(s)));
         assert!(hi - lo > 0.6, "uses the range: {lo}..{hi}");
         assert_ne!(n.sample(5.0, 5.0, 2.0, 0.0), n.sample(5.0, 5.0, 2.0, 2.0), "moves over time");
-        let f = n.factor(5.0, 5.0, 2.0, 1.0);
-        assert!((0.5..=1.5).contains(&f));
-        assert_eq!(NoiseField::default().factor(5.0, 5.0, 2.0, 1.0), 1.0, "off is neutral");
+        let f = n.offset(5.0, 5.0, 2.0, 1.0);
+        assert!((-0.25..=0.25).contains(&f));
+        assert_eq!(NoiseField::default().offset(5.0, 5.0, 2.0, 1.0), 0.0, "off is neutral");
     }
 
     #[test]
     fn rightward_drift_moves_the_pattern_right() {
         // Shape change over time is slow, so the pattern at x after dt matches the one at x - shift.
         let n = NoiseField { strength: 1.0, speed: 1.0, scale: 10.0, ..NoiseField::default() };
-        let shift = 1.0 * 0.25 * 10.0; // cells per second
+        let shift = 1.0 * FLOW * 10.0; // cells per second
         let now: Vec<f32> = (0..30).map(|c| n.sample(c as f32, 4.0, 2.0, 0.0)).collect();
         let later: Vec<f32> = (0..30).map(|c| n.sample(c as f32 + shift, 4.0, 2.0, 1.0)).collect();
         let err: f32 = now.iter().zip(&later).map(|(a, b)| (a - b).abs()).sum::<f32>() / 30.0;
