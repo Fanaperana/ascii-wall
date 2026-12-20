@@ -12,6 +12,7 @@ mod lowimpact;
 mod mods;
 mod settings;
 mod show;
+mod single;
 mod snapshot;
 mod sources;
 mod tray;
@@ -68,6 +69,11 @@ fn run() -> Result<()> {
         return snapshot::render(&settings, &atlas(settings.font_size, 1.0)?, &out);
     }
 
+    // A desktop copy (not a windowed debug run, not a headless render) runs alone.
+    if !settings.windowed && !single::claim() {
+        eprintln!("another wallpaper is already running; this one exits");
+        std::process::exit(3);
+    }
     rune::run_windows(move |displays| {
         let display = displays.iter().find(|d| d.primary).or(displays.first()).cloned();
         let (pos, size, scale) = display.map(|d| (d.position, d.size, d.scale)).unwrap_or(((0, 0), (1920, 1080), 1.0));
