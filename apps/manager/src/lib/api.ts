@@ -36,6 +36,8 @@ export interface Knob {
   group: string;
   hint: string;
   control: Control;
+  /** A change rebuilds the glyph atlas: send it once, when the drag ends. */
+  on_release: boolean;
   default: Value;
 }
 

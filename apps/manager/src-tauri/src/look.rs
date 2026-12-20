@@ -25,6 +25,8 @@ pub struct Knob {
     pub group: &'static str,
     pub hint: &'static str,
     pub control: Control,
+    /// A change rebuilds the glyph atlas (about 50 ms), so the panel sends it once, when the drag ends.
+    pub on_release: bool,
     /// The value in the seeded `look.toml`, or the built-in one.
     pub default: Value,
 }
@@ -58,6 +60,7 @@ pub fn schema() -> Vec<Knob> {
         group,
         hint,
         control,
+        on_release: key == "font_size",
         default: builtin(key, fallback),
     };
     vec![
@@ -69,7 +72,7 @@ pub fn schema() -> Vec<Knob> {
             (" .,:;+xX$&", "Soft"),
             (" #", "Binary"),
         ]), json!(" .:-=+*#%@")),
-        k("font_size", "Font size", "Style", "Restarts the wallpaper", range(6.0, 32.0, 1.0), json!(12)),
+        k("font_size", "Font size", "Style", "Glyph size in points", range(6.0, 32.0, 1.0), json!(12)),
         k("dither", "Dither", "Dither", "", choice(&[("none", "None"), ("bayer", "Bayer"), ("floyd-steinberg", "Floyd-Steinberg")]), json!("none")),
         k("dither_strength", "Dither strength", "Dither", "", range(0.0, 2.0, 0.05), json!(1.0)),
         k("bg_dither", "Background dither", "Dither", "Sparse dots in dark areas", range(0.0, 1.0, 0.05), json!(0.0)),

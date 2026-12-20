@@ -204,13 +204,6 @@ async fn look_set(key: String, value: Value) -> AppResult<()> {
         if wall::status()?.is_none() {
             return Ok(());
         }
-        if key == "font_size" {
-            // The glyph atlas is built at start: restart on the same source.
-            let source = wall::status()?.map(|s| s.source);
-            wall::stop()?;
-            wall::start(source.as_deref())?;
-            return Ok(());
-        }
         wall::send(&Request::ReloadLook)
     })
     .await

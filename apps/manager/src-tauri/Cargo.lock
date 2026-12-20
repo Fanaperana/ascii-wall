@@ -72,6 +72,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "image",
+ "interprocess",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

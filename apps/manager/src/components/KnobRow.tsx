@@ -21,12 +21,13 @@ function decimals(step: number): number {
   return step >= 1 ? 0 : Math.min(3, String(step).split('.')[1]?.length ?? 2);
 }
 
-export function KnobRow({ knob, value, onChange }: { knob: Knob; value: Value | undefined; onChange(v: Value): void }) {
+/** `onChange(v, done)`: `done` is false only while a slider is dragged. */
+export function KnobRow({ knob, value, onChange }: { knob: Knob; value: Value | undefined; onChange(v: Value, done: boolean): void }) {
   const current = value ?? knob.default;
   const changed = current !== knob.default;
   const c = knob.control;
   const reset = changed && (
-    <Button variant="ghost" size="icon-sm" aria-label={`Reset ${knob.label}`} title="Reset" onClick={() => onChange(knob.default)}>
+    <Button variant="ghost" size="icon-sm" aria-label={`Reset ${knob.label}`} title="Reset" onClick={() => onChange(knob.default, true)}>
       <RotateCcw className="size-3" />
     </Button>
   );
@@ -47,7 +48,7 @@ export function KnobRow({ knob, value, onChange }: { knob: Knob; value: Value | 
     return (
       <div>
         {head(<span className="w-10 text-right text-[12px] tabular-nums">{n.toFixed(decimals(c.step))}</span>)}
-        <Slider value={[n]} min={c.min} max={c.max} step={c.step} onValueChange={([v]) => onChange(v)} aria-label={knob.label} />
+        <Slider value={[n]} min={c.min} max={c.max} step={c.step} onValueChange={([v]) => onChange(v, false)} onValueCommit={([v]) => onChange(v, true)} aria-label={knob.label} />
         {knob.hint && <div className="mt-0.5 truncate text-[12px] text-faint">{knob.hint}</div>}
       </div>
     );
@@ -57,9 +58,9 @@ export function KnobRow({ knob, value, onChange }: { knob: Knob; value: Value | 
     const text = String(current);
     const control =
       fitsToggles(c.options) ? (
-        <ToggleGroup className="flex w-full [&>*]:flex-1" value={text} onValueChange={(v) => v && onChange(v)} aria-label={knob.label} items={c.options.map(([v, l]) => ({ value: v, label: l }))} />
+        <ToggleGroup className="flex w-full [&>*]:flex-1" value={text} onValueChange={(v) => v && onChange(v, true)} aria-label={knob.label} items={c.options.map(([v, l]) => ({ value: v, label: l }))} />
       ) : (
-        <Select className="w-full" aria-label={knob.label} value={text} onChange={(e) => onChange(e.target.value)}>
+        <Select className="w-full" aria-label={knob.label} value={text} onChange={(e) => onChange(e.target.value, true)}>
           {!c.options.some(([v]) => v === text) && <option value={text}>Custom</option>}
           {c.options.map(([v, l]) => (
             <option key={v} value={v}>
@@ -77,7 +78,7 @@ export function KnobRow({ knob, value, onChange }: { knob: Knob; value: Value | 
     );
   }
 
-  return <ColorRow knob={knob} value={String(current)} head={head()} onChange={onChange} />;
+  return <ColorRow knob={knob} value={String(current)} head={head()} onChange={(v) => onChange(v, true)} />;
 }
 
 function ColorRow({ knob, value, head, onChange }: { knob: Knob; value: string; head: React.ReactNode; onChange(v: Value): void }) {

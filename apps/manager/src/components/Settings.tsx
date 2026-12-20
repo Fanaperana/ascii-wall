@@ -47,9 +47,11 @@ export function Settings({ schema, values, onChange, send }: { schema: Knob[]; v
                 key={k.key}
                 knob={k}
                 value={values[k.key]}
-                onChange={(v) => {
+                onChange={(v, done) => {
                   onChange(k.key, v);
-                  throttled(k.key, v);
+                  if (k.on_release) {
+                    if (done) send(k.key, v);
+                  } else throttled(k.key, v);
                 }}
               />
             ))}

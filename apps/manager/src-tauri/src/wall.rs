@@ -56,7 +56,7 @@ pub fn send(req: &Request) -> AppResult<()> {
 }
 
 /// Starts the wallpaper (without its own tray: the manager has one) unless it runs, and
-/// waits until it answers.
+/// waits until it answers. While it starts, a failed request only means "not yet".
 pub fn start(source: Option<&str>) -> AppResult<Status> {
     if let Some(s) = status()? {
         return Ok(s);
@@ -67,7 +67,7 @@ pub fn start(source: Option<&str>) -> AppResult<Status> {
     let deadline = Instant::now() + Duration::from_secs(8);
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
-        if let Some(s) = status()? {
+        if let Ok(Reply::Status(s)) = ascii_control::request(SOCKET, &Request::Status) {
             return Ok(s);
         }
     }
@@ -76,13 +76,20 @@ pub fn start(source: Option<&str>) -> AppResult<Status> {
 
 /// Asks it to quit and waits until the socket is free, so a restart can take it.
 pub fn stop() -> AppResult<()> {
-    match send(&Request::Quit) {
-        Err(AppError::Link(LinkError::NotRunning)) => return Ok(()),
-        other => other?,
+    stop_on(SOCKET, Duration::from_secs(5))
+}
+
+/// A process that is quitting can accept a connection and close it unanswered, or refuse it as
+/// busy: only `NotRunning` means it is gone, every other answer means "still quitting".
+fn stop_on(socket: &str, wait: Duration) -> AppResult<()> {
+    match ascii_control::request(socket, &Request::Quit) {
+        Err(LinkError::NotRunning) => return Ok(()),
+        Ok(Reply::Failed { message }) => return Err(AppError::Msg(message)),
+        _ => {}
     }
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
-        if status()?.is_none() {
+        if matches!(ascii_control::request(socket, &Request::Status), Err(LinkError::NotRunning)) {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -110,5 +117,33 @@ pub fn render(source: &str, out: &Path, size: (u32, u32), seconds: f32) -> AppRe
             return Err(AppError::msg(format!("rendering {source} took over 30 s")));
         }
         std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName, traits::ListenerExt};
+    use std::io::{BufRead, BufReader, Write};
+
+    /// A wallpaper that answers Quit, then drops three status probes unanswered (as a quitting
+    /// process does) before its socket goes away. Before the fix, stop() failed on the first drop.
+    #[test]
+    fn stop_waits_through_unanswered_probes_while_the_wallpaper_quits() {
+        let socket = format!("ascii-wall-test-{}.sock", std::process::id());
+        let name = socket.clone().to_ns_name::<GenericNamespaced>().unwrap();
+        let listener = ListenerOptions::new().name(name).create_sync().unwrap();
+        let server = std::thread::spawn(move || {
+            for (n, conn) in listener.incoming().take(4).enumerate() {
+                let mut conn = BufReader::new(conn.unwrap());
+                let mut line = String::new();
+                conn.read_line(&mut line).unwrap();
+                if n == 0 {
+                    conn.get_mut().write_all(b"{\"reply\":\"done\"}\n").unwrap();
+                }
+            }
+        });
+        stop_on(&socket, Duration::from_secs(5)).unwrap();
+        server.join().unwrap();
     }
 }
