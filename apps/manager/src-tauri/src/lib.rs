@@ -281,6 +281,11 @@ pub fn run() {
             if let Err(e) = login::first_run(app.handle()) {
                 eprintln!("{e}");
             }
+            match look::complete() {
+                Ok(true) => eprintln!("look.toml: filled in the missing keys"),
+                Ok(false) => {}
+                Err(e) => eprintln!("look.toml: {e}"),
+            }
             tray(app)?;
             // The window starts hidden (tauri.conf.json): a login start stays in the tray.
             if !login::started_hidden() {
