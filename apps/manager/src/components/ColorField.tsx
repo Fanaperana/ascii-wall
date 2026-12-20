@@ -1,7 +1,7 @@
 // The ink color: a palette tile for each named mode, and a custom tile that opens a real
 // color picker (saturation area, hue strip, hex field). Swatch colors are wallpaper data,
 // not interface chrome, so they are the only raw colors in the app.
-import { Check, Pipette } from 'lucide-react';
+import { Check, Image, Pipette } from 'lucide-react';
 import { useState } from 'react';
 import { HexColorPicker } from 'react-colorful';
 import { Input } from '@/components/ui/input';
@@ -10,9 +10,11 @@ import { cn } from '@/lib/utils';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** What each named mode looks like, as three sample dots (dark, mid, light). */
+/** The mode that keeps the picture's own colors: its tile shows a picture, not sample dots. */
+const ORIGINAL = 'full';
+
+/** What each other named mode looks like, as three sample dots (dark, mid, light). */
 const SAMPLES: Record<string, [string, string, string]> = {
-  full: ['#3d6fd8', '#d8a03d', '#d84a3d'],
   vivid: ['#1f7bff', '#ffc21f', '#ff3b2f'],
   grayscale: ['#555555', '#9a9a9a', '#e6e6e6'],
   matrix: ['#0f5a24', '#22b24c', '#7dff9c'],
@@ -58,13 +60,14 @@ export function ColorField({ value, options, onChange }: { value: string; option
             role="radio"
             aria-checked={on}
             onClick={() => onChange(v)}
+            title={v === ORIGINAL ? "The picture's own colors; very dark ones are lifted so glyphs stay visible" : undefined}
             className={cn(
               'flex h-14 flex-col items-start justify-between rounded-lg border bg-card px-2 py-1.5 text-left text-[12px] outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/40',
               on ? 'border-signal text-foreground' : 'border-border text-muted-foreground',
             )}
           >
             <span className="flex w-full items-center justify-between">
-              <Dots colors={SAMPLES[v] ?? ['#888888']} />
+              {v === ORIGINAL ? <Image className="size-3.5 text-muted-foreground" /> : <Dots colors={SAMPLES[v] ?? ['#888888']} />}
               {on && <Check className="size-3 text-signal" />}
             </span>
             <span className="w-full truncate">{label}</span>

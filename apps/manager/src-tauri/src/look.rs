@@ -124,14 +124,14 @@ pub fn schema() -> Vec<Knob> {
             "",
             Control::Color {
                 options: vec![
-                    ("full", "Full color"),
+                    ("full", "Original"),
                     ("vivid", "Vivid"),
                     ("grayscale", "Grayscale"),
                     ("matrix", "Matrix green"),
                     ("amber", "Amber monitor"),
                 ],
             },
-            json!("vivid"),
+            json!("full"),
         ),
         k("glow", "Glow", "Color", "Soft blocks around shapes", range(0.0, 1.0, 0.05), json!(0.0)),
         k("backdrop", "Backdrop", "Color", "Block behind each glyph", range(0.0, 1.0, 0.05), json!(0.0)),
@@ -188,6 +188,30 @@ pub fn values() -> AppResult<BTreeMap<String, Value>> {
     Ok(look::parse(&read()?).0.into_iter().map(|(k, v)| (k, json_of(&v))).collect())
 }
 
+/// `text` with every key of the default file that it lacks, at its default value. A key that is
+/// missing shows its default in the panel but the built-in value on the desktop; filling it in
+/// makes the two agree. Keys that are there keep their values and comments.
+fn completed(text: &str) -> String {
+    let have: Vec<String> = look::parse(text).0.into_iter().map(|(k, _)| k).collect();
+    look::parse(look::DEFAULT)
+        .0
+        .into_iter()
+        .filter(|(k, _)| !have.contains(k))
+        .fold(text.to_string(), |t, (k, v)| look::set_value(&t, &k, &v))
+}
+
+/// Fills in the keys `look.toml` lacks (see `completed`). True when it wrote the file.
+pub fn complete() -> AppResult<bool> {
+    let path = file()?;
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(false) };
+    let full = completed(&text);
+    if full == text {
+        return Ok(false);
+    }
+    std::fs::write(&path, full)?;
+    Ok(true)
+}
+
 /// Checks one setting with the core and writes it, keeping the file's comments.
 pub fn set(key: &str, value: &Value) -> AppResult<()> {
     let setting = setting_of(key, value)?;
@@ -203,6 +227,18 @@ pub fn set(key: &str, value: &Value) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completed_adds_only_the_missing_keys_and_keeps_the_rest() {
+        let full = completed("dither_strength = 0.85\n");
+        let entries = look::parse(&full).0;
+        assert!(entries.contains(&("dither_strength".into(), Setting::Num(0.85))), "the user's value stays");
+        let defaults = look::parse(look::DEFAULT).0;
+        for (k, _) in &defaults {
+            assert!(entries.iter().any(|(e, _)| e == k), "{k} is missing");
+        }
+        assert_eq!(completed(&full), full, "a complete file is left alone");
+    }
 
     #[test]
     fn every_knob_is_a_key_the_core_takes_and_its_default_applies() {

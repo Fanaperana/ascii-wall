@@ -91,7 +91,7 @@ mode = "dotcross"          # ascii | dotcross | blocks | braille
 dither = "floyd-steinberg" # none | bayer | floyd-steinberg
 dither_strength = 1.05     # also bg_dither, inverse_dither
 brightness = -0.2          # also contrast, vignette
-color = "grayscale"        # full | vivid | grayscale | matrix | amber | "#rrggbb"
+color = "full"             # full (the picture's own colors) | vivid | grayscale | matrix | amber | "#rrggbb"
 noise = 0.55               # noise field: noise_direction, noise_scale, noise_speed
 mouse = "push"             # push | attract | off: mouse_strength, mouse_radius, mouse_spread
 ```

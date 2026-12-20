@@ -104,7 +104,7 @@ mod tests {
         let mut ink = Ink::default();
         assert!(apply(&mut ink, &entries).is_empty());
         assert_eq!((ink.render.mode, ink.render.dither), (Mode::DotCross, Dither::Diffuse));
-        assert_eq!(ink.tint, Tint::Muted { saturation: 0.0 });
+        assert_eq!(ink.tint, Tint::Source, "the default keeps the picture's own colors");
         assert_eq!(ink.noise.strength, 0.45);
         assert_eq!(font_size(&entries), Some(12.0));
     }

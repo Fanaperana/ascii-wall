@@ -22,8 +22,8 @@ brightness = -0.2        # -1..1
 contrast = 0.7           # 0..3, 1 is neutral
 vignette = 0.0           # 0..1
 
-# Color: full | vivid | grayscale | matrix | amber | "#rrggbb"
-color = "grayscale"
+# Color: full (the picture's own colors) | vivid | grayscale | matrix | amber | "#rrggbb"
+color = "full"
 glow = 0.0               # 0..1: soft cell-sized blocks around shapes (tiles at low values)
 backdrop = 0.0           # 0..1: smooth block behind each glyph
 
