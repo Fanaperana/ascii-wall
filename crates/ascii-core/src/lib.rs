@@ -4,6 +4,7 @@
 
 pub mod backdrop;
 pub mod convert;
+pub mod dirty;
 pub mod draw;
 pub mod effects;
 pub mod field;
@@ -20,6 +21,7 @@ pub mod style;
 pub mod tone;
 
 pub use convert::{Ramp, convert, stretch};
+pub use dirty::{Raster, Redraw};
 pub use draw::{Cmd, MAX_CMDS, Overlay};
 pub use effects::{Effect, EffectKind};
 pub use field::{Field, Pointer};

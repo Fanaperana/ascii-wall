@@ -7,7 +7,7 @@ use crate::lookfile;
 use crate::lowimpact::Load;
 use crate::show::{PointerInput, Show};
 use crate::sources::Input;
-use ascii_core::{Atlas, Ink, Look, Pacer, ParticleSpec, Pointer, Render, draw_into};
+use ascii_core::{Atlas, Ink, Look, Pacer, ParticleSpec, Pointer, Raster, Render};
 use rune::Pixels;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -74,6 +74,7 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
     let Some(mut show) = open(&cfg, &input).or_else(|| open(&cfg, &fallback)) else { return };
     let mut current = input;
     let (w, h) = (cfg.rect.2 as u32, cfg.rect.3 as u32);
+    let mut raster = Raster::new(w, h);
     let mut spare: Vec<u8> = Vec::new();
     let (cw, ch) = cfg.atlas.cell();
     let mut pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
@@ -170,9 +171,10 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
             // Keep decoding a video in the background so it is ready, but draw nothing.
             show.pull_video(2);
         } else if show.tick(dt, pointer) {
-            // Double buffer: Pixels hands back the previous frame's bytes for reuse.
+            // Double buffer: Pixels hands back the previous frame's bytes for reuse, and the
+            // raster repaints only the cells that changed since it last drew into them.
             let mut out = std::mem::take(&mut spare);
-            draw_into(&mut out, w, h, &cfg.atlas, show.scene.size(), show.scene.glyphs());
+            raster.draw(&mut out, &cfg.atlas, show.scene.size(), show.scene.glyphs());
             spare = frame.replace(w, h, out);
             stats.0 += 1;
             let shown = Instant::now();

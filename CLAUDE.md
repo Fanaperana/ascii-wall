@@ -37,6 +37,9 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
   Pre-24H2: our window is a child of the top-level WorkerW. Check with EnumChildWindows if it breaks.
 - A still scene must not redraw while the pointer field rests (`Scene::step` returns false): idle CPU ≈ 0.
 - Raster is single-threaded on purpose: thread pools raised total CPU (measured 0.86 vs 0.57 cores).
+- `dirty::Raster` must give the same bytes as a full `draw_into` (tests check it frame by frame, through a
+  double buffer). It tracks each reused buffer by its address, so draw only into buffers that Rune handed
+  back or that the raster filled; above `FULL_SHARE` dirty cells it draws in full.
 - Mods are untrusted: no io/os/package/load in Lua, no fs in JS, a time limit per hook, bad commands are
   skipped and reported, never a panic. A broken reload keeps the last good mod running.
 - Low impact comes from the `Pacer` (drops to 15 fps at once when system CPU is high, recovers

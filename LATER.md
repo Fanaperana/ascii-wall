@@ -1,7 +1,7 @@
 - Multi-monitor: one wallpaper window per display.
 - Autostart at login (Run key or Task Scheduler entry), toggled from the tray.
 - Trim glyph coverage boxes in the atlas to cut raster time further (~half the pixels are empty).
-- Use ByteFrameDelta dirty rects for stills and clips to upload only changed rows.
+- Upload only changed rows: `Pixels::update_rects` copies the rects into Rune's buffer, which cost more than the zero-copy `replace` for scattered noise (photo 8.2 -> 10.6 ms/frame); worth it only for small, local damage, with a fallback to `replace`.
 - Long videos: stream frames instead of capping at 30 s in memory.
 - Mod API: let a mod read the source image's cells (for example to make particles follow edges).
 - Tray: show the current mod's error and a "Reload" item.
@@ -10,5 +10,4 @@
 - Slice 2 art styles: halftone, line, particles, terminal, retro.
 - Character spacing and opacity settings.
 - README image for the Dot Cross look: needs a photo we own (it shows best on a photo with a clear subject).
-- Dirty-cell raster: redraw only cells whose glyph changed (about 20% per frame on a still photo with noise, 81-95% on plasma). Raster is about 3 ms mean at 2560x1600.
 - Cross-platform desktop layer: macOS and Linux X11 (Wayland often forbids a window under the icons). ascii-core already builds anywhere.

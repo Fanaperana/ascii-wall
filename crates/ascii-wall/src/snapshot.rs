@@ -5,7 +5,7 @@
 use crate::settings::Settings;
 use crate::show::{PointerInput, Show};
 use anyhow::{Context, Result};
-use ascii_core::{Atlas, Canvas, Pointer};
+use ascii_core::{Atlas, Canvas, Pointer, Raster, Redraw, draw_into};
 use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, Frame, RgbaImage};
 use std::path::Path;
@@ -15,9 +15,9 @@ const DT: f32 = 1.0 / 30.0;
 /// A GIF frame every second step: 15 frames per second.
 const GIF_EVERY: u32 = 2;
 
-fn opaque(canvas: &Canvas) -> Vec<u8> {
+fn opaque(rgba: &[u8]) -> Vec<u8> {
     // The wallpaper window has a black fill under the frame; match it in the file.
-    let mut rgba = canvas.rgba.clone();
+    let mut rgba = rgba.to_vec();
     for px in rgba.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
@@ -28,6 +28,10 @@ fn opaque(canvas: &Canvas) -> Vec<u8> {
 struct Times {
     step: Vec<Duration>,
     raster: Vec<Duration>,
+    /// A full `draw_into` of the same glyphs, for comparison.
+    full: Vec<Duration>,
+    /// Frames the raster drew cell by cell.
+    partial: usize,
 }
 
 /// Mean, 95th percentile and worst, in ms: the worst frames are what the eye sees as stutter.
@@ -64,6 +68,10 @@ pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
     let steps = (s.seconds / DT).round() as u32;
     let (cw, ch) = atlas.cell();
     let mut canvas = Canvas::new(w, h);
+    let mut raster = Raster::new(w, h);
+    // Two buffers in turn, like Rune's double buffer in the live engine.
+    let mut bufs = [Vec::new(), Vec::new()];
+    let mut full = Vec::new();
     let mut frames = Vec::new();
     let mut times = Times::default();
     let mut owed = 0.0f32;
@@ -96,13 +104,18 @@ pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
         show.tick(DT, input);
         times.step.push(step.elapsed());
         if !gif {
-            let raster = Instant::now();
-            canvas.draw(atlas, size, show.scene.glyphs());
-            times.raster.push(raster.elapsed());
+            let t = Instant::now();
+            let buf = &mut bufs[i as usize % 2];
+            let redraw = raster.draw(buf, atlas, size, show.scene.glyphs());
+            times.raster.push(t.elapsed());
+            times.partial += usize::from(redraw != Redraw::Full);
+            let t = Instant::now();
+            draw_into(&mut full, w, h, atlas, size, show.scene.glyphs());
+            times.full.push(t.elapsed());
         }
         if gif && i % GIF_EVERY == 0 {
             canvas.draw(atlas, size, show.scene.glyphs());
-            let img = RgbaImage::from_raw(w, h, opaque(&canvas)).context("frame size")?;
+            let img = RgbaImage::from_raw(w, h, opaque(&canvas.rgba)).context("frame size")?;
             frames.push(Frame::from_parts(img, 0, 0, Delay::from_numer_denom_ms(1000 * GIF_EVERY, 30)));
         }
     }
@@ -118,13 +131,15 @@ pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
     }
     let _ = sim;
     eprintln!(
-        "render: {}x{} grid, {} frames: step {}, raster {}",
+        "render: {}x{} grid, {} frames: step {}, raster {} ({} cell by cell), full raster {}",
         size.cols,
         size.rows,
         steps + 1,
         summary(&mut times.step),
-        summary(&mut times.raster)
+        summary(&mut times.raster),
+        times.partial,
+        summary(&mut times.full)
     );
-    image::save_buffer(out, &opaque(&canvas), w, h, image::ExtendedColorType::Rgba8)
+    image::save_buffer(out, &opaque(&bufs[steps as usize % 2]), w, h, image::ExtendedColorType::Rgba8)
         .with_context(|| format!("cannot write {}", out.display()))
 }

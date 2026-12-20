@@ -118,6 +118,96 @@ impl Canvas {
     }
 }
 
+/// A pixel rectangle, `[x0, x1) x [y0, y1)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Clip {
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
+}
+
+/// What one paint call needs to know about the target.
+pub(crate) struct Target<'a> {
+    pub rgba: &'a mut [u8],
+    /// Row length in pixels.
+    pub w: i64,
+    pub atlas: &'a Atlas,
+}
+
+impl Target<'_> {
+    /// Fills the part of the cell `(col, row)` inside `clip` with the glyph's backdrop.
+    pub(crate) fn backdrop(&mut self, col: u32, row: u32, g: &Glyph, clip: Clip) {
+        if g.bg == Rgb::default() {
+            return;
+        }
+        let (cw, ch) = (self.atlas.cell_w as i64, self.atlas.cell_h as i64);
+        let (xs, xe) = ((col as i64 * cw).max(clip.x0), ((col as i64 + 1) * cw).min(clip.x1));
+        let (ys, ye) = ((row as i64 * ch).max(clip.y0), ((row as i64 + 1) * ch).min(clip.y1));
+        if xs >= xe {
+            return;
+        }
+        let px = [g.bg.0, g.bg.1, g.bg.2, 255];
+        for y in ys..ye {
+            let base = (y * self.w * 4) as usize;
+            for p in self.rgba[base + xs as usize * 4..base + xe as usize * 4].as_chunks_mut::<4>().0 {
+                *p = px;
+            }
+        }
+    }
+
+    /// Draws the glyph of cell `(col, row)` at its offset, only where it falls inside `clip`.
+    pub(crate) fn glyph(&mut self, col: u32, row: u32, g: &Glyph, clip: Clip) {
+        if g.ch == u16::from(b' ') {
+            return;
+        }
+        let Some(cov) = self.atlas.glyph(g.ch) else { return };
+        let (cw, ch) = (self.atlas.cell_w as i64, self.atlas.cell_h as i64);
+        let (x0, y0) = glyph_origin(col, row, g, cw, ch);
+        let (xs, xe) = (x0.max(clip.x0), (x0 + cw).min(clip.x1));
+        let (ys, ye) = (y0.max(clip.y0), (y0 + ch).min(clip.y1));
+        if xs >= xe || ys >= ye {
+            return;
+        }
+        let [r, gg, b] = [g.color.0 as u32, g.color.1 as u32, g.color.2 as u32];
+        // Over a backdrop the glyph blends by coverage, so a darker glyph shows as a
+        // cut-out. Elsewhere max blend: overlapping displaced glyphs never darken.
+        let over = g.bg != Rgb::default();
+        for y in ys..ye {
+            let src = &cov[((y - y0) * cw + (xs - x0)) as usize..][..(xe - xs) as usize];
+            let base = (y * self.w * 4) as usize;
+            let dst = &mut self.rgba[base + xs as usize * 4..base + xe as usize * 4];
+            for (p, &a) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src) {
+                if a == 0 {
+                    continue;
+                }
+                let a = a as u32;
+                if over {
+                    let mix = |d: u8, s: u32| ((d as u32 * (255 - a) + s * a + 127) / 255) as u8;
+                    p[0] = mix(p[0], r);
+                    p[1] = mix(p[1], gg);
+                    p[2] = mix(p[2], b);
+                } else {
+                    p[0] = p[0].max(((r * a + 255) >> 8) as u8);
+                    p[1] = p[1].max(((gg * a + 255) >> 8) as u8);
+                    p[2] = p[2].max(((b * a + 255) >> 8) as u8);
+                }
+                p[3] = 255;
+            }
+        }
+    }
+}
+
+/// Top-left pixel of a glyph drawn at its offset.
+pub(crate) fn glyph_origin(col: u32, row: u32, g: &Glyph, cw: i64, ch: i64) -> (i64, i64) {
+    let x0 = col as i64 * cw + (g.dx.clamp(-MAX_SHIFT, MAX_SHIFT) * cw as f32).round() as i64;
+    let y0 = row as i64 * ch + (g.dy.clamp(-MAX_SHIFT, MAX_SHIFT) * ch as f32).round() as i64;
+    (x0, y0)
+}
+
+/// How many cells a glyph can land away from its home, in each direction.
+pub(crate) const REACH: u32 = MAX_SHIFT as u32;
+
 /// Clears `rgba` (`width * height * 4` bytes, resized if needed) to transparent and draws
 /// every glyph at its offset, opaque. Single-threaded on purpose: worker threads raised
 /// total CPU for a 30 fps wallpaper (measured 0.86 vs 0.71 cores at 2560x1600).
@@ -125,65 +215,19 @@ pub fn draw_into(rgba: &mut Vec<u8>, width: u32, height: u32, atlas: &Atlas, siz
     let (w, h) = (width as usize, height as usize);
     rgba.resize(w * h * 4, 0);
     rgba.fill(0);
-    let (cw, ch) = (atlas.cell_w as i64, atlas.cell_h as i64);
-    let (wi, hi) = (w as i64, h as i64);
+    let clip = Clip { x0: 0, y0: 0, x1: w as i64, y1: h as i64 };
+    let mut t = Target { rgba, w: w as i64, atlas };
     // Backdrops first, at each cell's home, so displaced glyphs draw over them.
     for row in 0..size.rows {
         for col in 0..size.cols {
             let Some(g) = glyphs.get((row * size.cols + col) as usize) else { continue };
-            if g.bg == Rgb::default() {
-                continue;
-            }
-            let (xs, xe) = ((col as i64 * cw).min(wi), ((col as i64 + 1) * cw).min(wi));
-            let px = [g.bg.0, g.bg.1, g.bg.2, 255];
-            for y in (row as i64 * ch).min(hi)..((row as i64 + 1) * ch).min(hi) {
-                let base = (y * wi * 4) as usize;
-                for p in rgba[base + xs as usize * 4..base + xe as usize * 4].as_chunks_mut::<4>().0 {
-                    *p = px;
-                }
-            }
+            t.backdrop(col, row, g, clip);
         }
     }
     for row in 0..size.rows {
         for col in 0..size.cols {
             let Some(g) = glyphs.get((row * size.cols + col) as usize) else { continue };
-            if g.ch == u16::from(b' ') {
-                continue;
-            }
-            let Some(cov) = atlas.glyph(g.ch) else { continue };
-            let x0 = col as i64 * cw + (g.dx.clamp(-MAX_SHIFT, MAX_SHIFT) * cw as f32).round() as i64;
-            let y0 = row as i64 * ch + (g.dy.clamp(-MAX_SHIFT, MAX_SHIFT) * ch as f32).round() as i64;
-            let (xs, xe) = (x0.max(0), (x0 + cw).min(wi));
-            let (ys, ye) = (y0.max(0), (y0 + ch).min(hi));
-            if xs >= xe || ys >= ye {
-                continue;
-            }
-            let [r, gg, b] = [g.color.0 as u32, g.color.1 as u32, g.color.2 as u32];
-            // Over a backdrop the glyph blends by coverage, so a darker glyph shows as a
-            // cut-out. Elsewhere max blend: overlapping displaced glyphs never darken.
-            let over = g.bg != Rgb::default();
-            for y in ys..ye {
-                let src = &cov[((y - y0) * cw + (xs - x0)) as usize..][..(xe - xs) as usize];
-                let base = (y * wi * 4) as usize;
-                let dst = &mut rgba[base + xs as usize * 4..base + xe as usize * 4];
-                for (p, &a) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src) {
-                    if a == 0 {
-                        continue;
-                    }
-                    let a = a as u32;
-                    if over {
-                        let mix = |d: u8, s: u32| ((d as u32 * (255 - a) + s * a + 127) / 255) as u8;
-                        p[0] = mix(p[0], r);
-                        p[1] = mix(p[1], gg);
-                        p[2] = mix(p[2], b);
-                    } else {
-                        p[0] = p[0].max(((r * a + 255) >> 8) as u8);
-                        p[1] = p[1].max(((gg * a + 255) >> 8) as u8);
-                        p[2] = p[2].max(((b * a + 255) >> 8) as u8);
-                    }
-                    p[3] = 255;
-                }
-            }
+            t.glyph(col, row, g, clip);
         }
     }
 }
