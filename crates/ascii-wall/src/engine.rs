@@ -25,10 +25,20 @@ pub enum Command {
     Quit,
 }
 
+/// The font behind the atlas, kept so a `font_size` change in `look.toml` rebuilds the atlas live.
+pub struct Font {
+    pub bytes: Vec<u8>,
+    /// Display scale: atlas pixels = points * scale.
+    pub scale: f32,
+    pub points: f32,
+}
+
 pub struct Config {
     /// Screen rect of the wallpaper in physical pixels: x, y, width, height.
     pub rect: (i32, i32, i32, i32),
     pub atlas: Atlas,
+    /// None when `--font-size` fixed the size: look.toml then does not change it.
+    pub font: Option<Font>,
     pub fps: u32,
     pub ink: Ink,
     pub particles: Option<ParticleSpec>,
@@ -72,6 +82,25 @@ fn open(cfg: &Config, input: &Input) -> Option<Show> {
     }
 }
 
+/// Rebuilds the atlas when look.toml asks for another font size. True when it changed.
+fn resize_font(cfg: &mut Config, points: Option<f32>) -> bool {
+    let (Some(font), Some(points)) = (&mut cfg.font, points) else { return false };
+    if points == font.points {
+        return false;
+    }
+    match Atlas::from_font(&font.bytes, points * font.scale) {
+        Ok(atlas) => {
+            cfg.atlas = atlas;
+            font.points = points;
+            true
+        }
+        Err(e) => {
+            eprintln!("look.toml: font_size {points}: {e}");
+            false
+        }
+    }
+}
+
 fn report(cfg: &Config, change: impl FnOnce(&mut ascii_control::Status)) {
     change(&mut cfg.status.lock().unwrap_or_else(|e| e.into_inner()));
 }
@@ -84,7 +113,7 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
     let (w, h) = (cfg.rect.2 as u32, cfg.rect.3 as u32);
     let mut raster = Raster::new(w, h);
     let mut spare: Vec<u8> = Vec::new();
-    let (cw, ch) = cfg.atlas.cell();
+    let (mut cw, mut ch) = cfg.atlas.cell();
     let mut pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
     let mut look_watch = cfg.look_file.clone().map(lookfile::Watcher::new);
     report(&cfg, |st| {
@@ -148,12 +177,18 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
             && watch.changed()
         {
             // The new look applies to everything but mods, which keep their own style.
+            let entries = lookfile::load(watch.path());
             let mut ink = Ink::default();
-            for e in lookfile::apply(&mut ink, &lookfile::load(watch.path())) {
+            for e in lookfile::apply(&mut ink, &entries) {
                 eprintln!("look.toml: {e}");
             }
             cfg.ink = ink;
-            if !matches!(current, Input::Mod(_))
+            let resized = resize_font(&mut cfg, lookfile::font_size(&entries));
+            if resized {
+                (cw, ch) = cfg.atlas.cell();
+            }
+            // A new font size changes the grid, so mods are rebuilt too.
+            if (resized || !matches!(current, Input::Mod(_)))
                 && let Some(s) = open(&cfg, &current)
             {
                 show = s;
@@ -232,5 +267,43 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
         let tick = Duration::from_secs_f32(1.0 / pacer.fps());
         let wait = if paused || !visible { Duration::from_millis(150) } else { tick.saturating_sub(spent) };
         std::thread::sleep(wait);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(font: Option<Font>) -> Option<Config> {
+        let bytes = crate::font_bytes().ok()?;
+        Some(Config {
+            rect: (0, 0, 640, 400),
+            atlas: Atlas::from_font(&bytes, 12.0).ok()?,
+            font: font.map(|f| Font { bytes, ..f }),
+            fps: 30,
+            ink: Ink::default(),
+            particles: None,
+            look: Look::default(),
+            look_file: None,
+            windowed: true,
+            status: Default::default(),
+        })
+    }
+
+    #[test]
+    fn a_new_font_size_rebuilds_the_atlas_in_place() {
+        let Some(mut cfg) = config(Some(Font { bytes: Vec::new(), scale: 1.0, points: 12.0 })) else { return };
+        let small = cfg.atlas.cell();
+        assert!(!resize_font(&mut cfg, Some(12.0)), "same size: no rebuild");
+        assert!(!resize_font(&mut cfg, None), "no font_size key: no rebuild");
+        assert!(resize_font(&mut cfg, Some(24.0)));
+        let big = cfg.atlas.cell();
+        assert!(big.0 > small.0 && big.1 > small.1, "{small:?} -> {big:?}");
+    }
+
+    #[test]
+    fn a_size_fixed_by_the_flag_ignores_look_toml() {
+        let Some(mut cfg) = config(None) else { return };
+        assert!(!resize_font(&mut cfg, Some(24.0)));
     }
 }

@@ -31,12 +31,15 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 
 const FONTS: [&str; 3] = ["C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/lucon.ttf", "C:/Windows/Fonts/cour.ttf"];
 
-fn atlas(points: f32, scale: f64) -> Result<Atlas> {
-    let bytes = FONTS
+pub(crate) fn font_bytes() -> Result<Vec<u8>> {
+    FONTS
         .iter()
         .find_map(|p| std::fs::read(p).ok())
-        .context("no monospace font found (Consolas, Lucida Console or Courier New)")?;
-    Ok(Atlas::from_font(&bytes, points * scale as f32)?)
+        .context("no monospace font found (Consolas, Lucida Console or Courier New)")
+}
+
+fn atlas(points: f32, scale: f64) -> Result<Atlas> {
+    Ok(Atlas::from_font(&font_bytes()?, points * scale as f32)?)
 }
 
 fn hwnd_of(window: &WindowHandle) -> Option<isize> {
@@ -83,6 +86,11 @@ fn run() -> Result<()> {
                 let cfg = engine::Config {
                     rect,
                     atlas,
+                    font: (!settings.font_given).then(|| font_bytes().ok()).flatten().map(|bytes| engine::Font {
+                        bytes,
+                        scale: scale as f32,
+                        points: settings.font_size,
+                    }),
                     fps: settings.fps,
                     ink: settings.ink.clone(),
                     look: settings.look.clone(),
