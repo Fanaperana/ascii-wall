@@ -1,5 +1,4 @@
 - Multi-monitor: one wallpaper window per display.
-- Autostart at login (Run key or Task Scheduler entry), toggled from the tray.
 - Trim glyph coverage boxes in the atlas to cut raster time further (~half the pixels are empty).
 - Upload only changed rows: `Pixels::update_rects` copies the rects into Rune's buffer, which cost more than the zero-copy `replace` for scattered noise (photo 8.2 -> 10.6 ms/frame); worth it only for small, local damage, with a fallback to `replace`.
 - Long videos: stream frames instead of capping at 30 s in memory.
@@ -13,5 +12,6 @@
 - Cross-platform desktop layer: macOS and Linux X11 (Wayland often forbids a window under the icons). ascii-core already builds anywhere.
 - Manager: the asc11 controls that the core lacks (halftone, line, terminal, retro, font choice, spacing, opacity, FX presets).
 - Manager: video links (YouTube needs yt-dlp and a stream cache; skipped as not realistic for slice 1).
-- Manager: KnobRow syncs its draft value in an effect (lint `set-state-in-effect`); derive it during render instead.
 - Manager: one installer that bundles the wallpaper exe beside the manager.
+- Desktop menu at the top level on Windows 11: needs an MSIX sparse package with a signed identity and an IExplorerCommand handler; today it is under "Show more options".
+- Code-sign the installer (SmartScreen warns on an unsigned one).

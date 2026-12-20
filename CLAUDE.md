@@ -58,4 +58,7 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
 - The render mode is fixed per scene (`set_ink` keeps it); a mode change rebuilds the scene.
 - The manager changes the look only through `look.toml` plus `ReloadLook`; it never passes `--set`.
   Every manager knob must be a key `knobs::set` takes (test `every_knob_is_a_key_the_core_takes...`).
+- Manager packaging: `pnpm tauri build` stages the wallpaper exe as an `externalBin`
+  (`scripts/stage-wall.mjs`), so it lands beside the manager; `src-tauri/windows/hooks.nsh` adds and
+  removes the desktop menu entry. Debug builds never write the login (Run key) entry.
 - Every bundled mod must pass `every_bundled_mod_loads_and_runs_cleanly`.

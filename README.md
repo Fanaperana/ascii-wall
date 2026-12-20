@@ -141,16 +141,26 @@ free preview has a watermark that also shows in the ASCII.
 - A library of your pictures, videos, mods and effects, with ASCII thumbnails.
 - Drop files, browser images or image links on the window, or paste them with Ctrl+V.
   Image links are downloaded once, checked, and kept in a cache; a dead link keeps the current wallpaper.
-- Every look setting from `look.toml` as a slider or a choice, with a live preview.
-- A tray icon with Pause and Quit.
+- Every look setting from `look.toml`, in tabs with a filter: sliders you can also type into, a palette
+  with a color picker for the ink, a reset per setting and per group, and a live preview.
+  Every change applies to the running wallpaper at once, font size included.
+- Starts at login, in the tray with the wallpaper (turn it off in the header or the tray menu).
+- One copy only: opening it again shows the window that already runs.
+- Desktop right-click → **Show more options** → **ASCII Wall manager** opens it.
+
+### Install
 
 ```powershell
-cargo build --release -p ascii-wall
-cd apps/manager; pnpm install; pnpm tauri dev
+cd apps/manager; pnpm install; pnpm tauri build
+& ".\src-tauri\target\release\bundle\nsis\ASCII Wall_0.1.0_x64-setup.exe"
 ```
 
-The manager talks to the wallpaper over a local socket (`crates/ascii-control`). It saves settings to
-`look.toml`, so a wallpaper started with `--set` flags ignores those sliders: start it without flags.
+The build compiles the wallpaper too and ships it beside the manager. The installer is per user
+(no admin rights); uninstall it from Settings → Apps, which also removes the login and menu entries.
+
+For development: `pnpm tauri dev`. The manager talks to the wallpaper over a local socket
+(`crates/ascii-control`) and saves settings to `look.toml`, so a wallpaper started with `--set`
+flags ignores the sliders: start it without flags.
 
 ## Make your own wallpaper
 
