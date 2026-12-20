@@ -1,0 +1,12 @@
+{
+  "$schema": "https://sparse-ui.dev/schema.json",
+  "css": "src/index.css",
+  "aliases": {
+    "ui": "@/components/ui",
+    "lib": "@/lib"
+  },
+  "paths": {
+    "ui": "src/components/ui",
+    "lib": "src/lib"
+  }
+}

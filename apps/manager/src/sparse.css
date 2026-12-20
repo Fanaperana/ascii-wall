@@ -1,0 +1,189 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/inter";
+@import "@fontsource/space-mono/400.css";
+@import "@fontsource/space-mono/700.css";
+@custom-variant dark (&:is(.dark *));
+@theme inline {
+  --font-heading: var(--font-ui);
+  --font-sans: var(--font-ui);
+  --font-mono: "Space Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --color-signal: var(--signal);
+  --color-signal-soft: var(--signal-soft);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-hover: var(--hover);
+  --color-code: var(--code);
+  --color-green: var(--green);
+  --color-green-soft: var(--green-soft);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --color-red: var(--red);
+  --color-red-soft: var(--red-soft);
+  --color-blue: var(--blue);
+  --color-blue-soft: var(--blue-soft);
+  --color-purple: var(--purple);
+  --color-purple-soft: var(--purple-soft);
+  --color-teal: var(--teal);
+  --color-teal-soft: var(--teal-soft);
+  --color-pink: var(--pink);
+  --color-pink-soft: var(--pink-soft);
+  --color-gray-soft: var(--gray-soft);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --shadow-lg: var(--float-shadow);
+  --shadow-xl: var(--float-shadow);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* SparseCore look: warm neutrals (hue 60-85) in light, near-neutral graphite in dark, strong status colours.
+   Light first, .dark overrides. */
+:root {
+  color-scheme: light;
+  /* Interface font: Space Grotesk by default, Inter with <html data-font="inter"> (see lib/theme.ts). Code,
+     IDs and dates stay in Space Mono (font-mono). */
+  --font-ui: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --signal: oklch(0.53 0.2 37);
+  --signal-soft: oklch(0.62 0.22 37 / 15%);
+  --background: oklch(0.992 0.003 85);
+  --foreground: oklch(0.2 0.008 60);
+  --card: oklch(1 0 0);
+  --popover: oklch(1 0 0);
+  --primary: oklch(0.2 0.008 60);
+  --primary-foreground: oklch(0.982 0.005 85);
+  --muted: oklch(0.965 0.006 85);
+  --muted-foreground: oklch(0.47 0.012 60);
+  --faint: oklch(0.56 0.01 60);
+  --accent: oklch(0.95 0.007 85);
+  --border: oklch(0.915 0.008 80);
+  --input: oklch(0.89 0.009 80);
+  --ring: oklch(0.63 0.2 37);
+  --sidebar: oklch(0.974 0.005 85);
+  --hover: oklch(0.2 0.008 60 / 5.5%);
+  --code: oklch(0.965 0.006 85);
+  --green: oklch(0.46 0.15 150);
+  --green-soft: oklch(0.68 0.19 150 / 20%);
+  --amber: oklch(0.47 0.12 65);
+  --amber-soft: oklch(0.78 0.17 75 / 28%);
+  --red: oklch(0.5 0.21 27);
+  --red-soft: oklch(0.62 0.23 27 / 16%);
+  --blue: oklch(0.47 0.2 258);
+  --blue-soft: oklch(0.62 0.19 258 / 17%);
+  --purple: oklch(0.46 0.22 300);
+  --purple-soft: oklch(0.62 0.21 300 / 17%);
+  --teal: oklch(0.44 0.09 195);
+  --teal-soft: oklch(0.68 0.13 195 / 22%);
+  --pink: oklch(0.5 0.2 350);
+  --pink-soft: oklch(0.65 0.2 350 / 17%);
+  --gray-soft: oklch(0.5 0.01 60 / 11%);
+  --float-shadow: 0 12px 32px oklch(0.2 0.01 60 / 9%), 0 2px 6px oklch(0.2 0.01 60 / 5%);
+}
+[data-font="inter"] {
+  --font-ui: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+}
+.dark {
+  color-scheme: dark;
+  --signal: oklch(0.72 0.19 42);
+  --signal-soft: oklch(0.72 0.19 42 / 19%);
+  --background: oklch(0.165 0.003 60);
+  --foreground: oklch(0.94 0.004 85);
+  --card: oklch(0.19 0.003 60);
+  --popover: oklch(0.225 0.003 60);
+  --primary: oklch(0.94 0.004 85);
+  --primary-foreground: oklch(0.165 0.003 60);
+  --muted: oklch(0.215 0.003 60);
+  --muted-foreground: oklch(0.72 0.004 70);
+  --faint: oklch(0.62 0.004 70);
+  --accent: oklch(0.245 0.003 60);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.72 0.17 42);
+  --sidebar: oklch(0.18 0.003 60);
+  --hover: oklch(1 0 0 / 6%);
+  --code: oklch(0.205 0.003 60);
+  --green: oklch(0.8 0.18 150);
+  --green-soft: oklch(0.72 0.18 150 / 20%);
+  --amber: oklch(0.84 0.16 80);
+  --amber-soft: oklch(0.78 0.16 75 / 20%);
+  --red: oklch(0.74 0.19 25);
+  --red-soft: oklch(0.66 0.21 25 / 22%);
+  --blue: oklch(0.77 0.15 250);
+  --blue-soft: oklch(0.66 0.17 250 / 23%);
+  --purple: oklch(0.78 0.17 300);
+  --purple-soft: oklch(0.66 0.19 300 / 23%);
+  --teal: oklch(0.82 0.12 190);
+  --teal-soft: oklch(0.7 0.12 190 / 21%);
+  --pink: oklch(0.8 0.15 350);
+  --pink-soft: oklch(0.68 0.17 350 / 22%);
+  --gray-soft: oklch(1 0 0 / 9%);
+  --float-shadow: 0 0 0 1px oklch(1 0 0 / 4%), 0 12px 32px oklch(0 0 0 / 45%), 0 2px 6px oklch(0 0 0 / 30%);
+}
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.5 0.01 60 / 30%) transparent;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  .font-heading {
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+    overflow: hidden;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  ::selection {
+    background: var(--signal-soft);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Preview surfaces: a muted backdrop so white paper on a white page still has an edge. */
+.paper-bg {
+  background-color: var(--muted);
+}
+.doc-page {
+  box-shadow: 0 0 0 1px var(--border), 0 2px 8px oklch(0 0 0 / 8%);
+  background: white;
+}
