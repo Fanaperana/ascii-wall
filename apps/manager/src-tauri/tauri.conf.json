@@ -1,13 +1,14 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "ASCII Wall",
+  "mainBinaryName": "ascii-wall-manager",
   "version": "0.1.0",
   "identifier": "dev.asciiwall.manager",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1442",
-    "beforeDevCommand": "pnpm dev",
-    "beforeBuildCommand": "pnpm build"
+    "beforeDevCommand": "node scripts/stage-wall.mjs && pnpm dev",
+    "beforeBuildCommand": "node scripts/stage-wall.mjs && pnpm build"
   },
   "app": {
     "windows": [
@@ -19,7 +20,8 @@
         "minWidth": 820,
         "minHeight": 560,
         "resizable": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "visible": false
       }
     ],
     "security": {
@@ -28,13 +30,25 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "externalBin": [
+      "binaries/ascii-wall"
+    ],
+    "shortDescription": "Live ASCII wallpaper and its manager",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   }
 }

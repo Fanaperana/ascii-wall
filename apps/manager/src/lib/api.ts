@@ -59,6 +59,9 @@ export const api = {
   schema: () => invoke<Knob[]>('look_schema'),
   values: () => invoke<Record<string, Value>>('look_values'),
   set: (key: string, value: Value) => invoke<void>('look_set', { key, value }),
+  /** Start at login (hidden in the tray, with the wallpaper). */
+  login: () => invoke<boolean>('login_get'),
+  setLogin: (on: boolean) => invoke<void>('login_set', { on }),
 };
 
 /** A rejected call's text. */

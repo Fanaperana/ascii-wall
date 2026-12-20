@@ -5,6 +5,7 @@
 mod error;
 mod fetch;
 mod library;
+mod login;
 mod look;
 mod paths;
 mod wall;
@@ -177,7 +178,8 @@ async fn preview(source: String, width: u32, height: u32) -> AppResult<String> {
     blocking(move || {
         let _one = RENDER.lock().unwrap_or_else(|e| e.into_inner());
         let dir = paths::thumbs()?;
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let stamp =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let out = dir.join(format!("preview-{stamp}.png"));
         wall::render(&source, &out, (width.clamp(160, 1920), height.clamp(100, 1200)), 1.0)?;
         let url = data_url(&out);
@@ -209,6 +211,16 @@ async fn look_set(key: String, value: Value) -> AppResult<()> {
     .await
 }
 
+#[tauri::command]
+fn login_get(app: AppHandle) -> AppResult<bool> {
+    login::enabled(&app)
+}
+
+#[tauri::command]
+fn login_set(app: AppHandle, on: bool) -> AppResult<()> {
+    login::set(&app, on)
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -220,8 +232,12 @@ fn show_window(app: &AppHandle) {
 fn tray(app: &tauri::App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open manager", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause wallpaper", true, false, None::<&str>)?;
+    let at_login = login::enabled(app.handle()).unwrap_or(false);
+    let login_item = CheckMenuItem::with_id(app, "login", "Start at login", true, at_login, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &pause, &login_item, &sep, &quit])?;
+    app.manage(login::TrayItem(login_item.clone()));
     let mut builder = TrayIconBuilder::with_id("main").tooltip("ASCII Wall").menu(&menu).show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
@@ -232,6 +248,12 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
             "pause" => {
                 let paused = pause.is_checked().unwrap_or(false);
                 std::thread::spawn(move || wall::send(&Request::Pause { paused }).ok());
+            }
+            "login" => {
+                let on = login_item.is_checked().unwrap_or(false);
+                if let Err(e) = login::set(app, on) {
+                    eprintln!("{e}");
+                }
             }
             "quit" => {
                 wall::stop().ok();
@@ -251,9 +273,19 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // A second launch (from the Start menu while the login copy runs) opens the first one.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_window(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(login::plugin())
         .setup(|app| {
+            if let Err(e) = login::first_run(app.handle()) {
+                eprintln!("{e}");
+            }
             tray(app)?;
+            // The window starts hidden (tauri.conf.json): a login start stays in the tray.
+            if !login::started_hidden() {
+                show_window(app.handle());
+            }
             // The wallpaper runs while the manager runs; start it on the last source.
             std::thread::spawn(|| {
                 if let Err(e) = wall::start(last_source().as_deref()) {
@@ -285,6 +317,8 @@ pub fn run() {
             look_schema,
             look_values,
             look_set,
+            login_get,
+            login_set,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| eprintln!("the manager failed: {e}"));

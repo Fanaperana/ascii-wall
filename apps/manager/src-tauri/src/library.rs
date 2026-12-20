@@ -127,9 +127,8 @@ fn name_of(path: &Path) -> String {
 
 /// Adds a file where it is.
 pub fn add_path(path: &Path, origin: Option<String>) -> AppResult<Item> {
-    let kind = kind_of(path).ok_or_else(|| {
-        AppError::msg(format!("{} is not a picture, video or mod (.lua, .js)", name_of(path)))
-    })?;
+    let kind = kind_of(path)
+        .ok_or_else(|| AppError::msg(format!("{} is not a picture, video or mod (.lua, .js)", name_of(path))))?;
     if !path.is_file() {
         return Err(AppError::msg(format!("{} does not exist", path.display())));
     }

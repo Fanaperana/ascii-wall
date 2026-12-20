@@ -72,7 +72,11 @@ async fn download(url: &str, follow_page: bool) -> AppResult<PathBuf> {
         return match found {
             Some(img) => Box::pin(download(&absolute(url, &img), false)).await.map(|p| {
                 // Keep the copy under the page URL as well, so the page link works offline.
-                let alias = p.with_file_name(format!("url-{}.{}", key(url), p.extension().unwrap_or_default().to_string_lossy()));
+                let alias = p.with_file_name(format!(
+                    "url-{}.{}",
+                    key(url),
+                    p.extension().unwrap_or_default().to_string_lossy()
+                ));
                 std::fs::copy(&p, &alias).map(|_| alias).unwrap_or(p)
             }),
             None => Err(AppError::msg(format!("{url} is a web page with no picture in it"))),
@@ -81,12 +85,17 @@ async fn download(url: &str, follow_page: bool) -> AppResult<PathBuf> {
     let format = image::guess_format(&body).map_err(|_| unsupported(url, &kind))?;
     if !matches!(
         format,
-        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::Gif | image::ImageFormat::WebP | image::ImageFormat::Bmp
+        image::ImageFormat::Png
+            | image::ImageFormat::Jpeg
+            | image::ImageFormat::Gif
+            | image::ImageFormat::WebP
+            | image::ImageFormat::Bmp
     ) {
         return Err(unsupported(url, &kind));
     }
     // A full decode, so a truncated file is refused now rather than on the desktop.
-    image::load_from_memory_with_format(&body, format).map_err(|e| AppError::msg(format!("{url} is a broken picture: {e}")))?;
+    image::load_from_memory_with_format(&body, format)
+        .map_err(|e| AppError::msg(format!("{url} is a broken picture: {e}")))?;
     let ext = format.extensions_str().first().copied().unwrap_or("png");
     let path = paths::library()?.join(format!("url-{}.{ext}", key(url)));
     std::fs::write(&path, &body)?;

@@ -32,6 +32,7 @@ export default function App() {
   const [lookVersion, setLookVersion] = useState(0);
   const [url, setUrl] = useState('');
   const [over, setOver] = useState(false);
+  const [atLogin, setAtLogin] = useState<boolean | null>(null);
   const depth = useRef(0);
 
   const reload = useCallback(() => api.library().then(setItems, report), [report]);
@@ -39,7 +40,20 @@ export default function App() {
     reload();
     api.schema().then(setSchema, report);
     api.values().then(setValues, report);
+    api.login().then(setAtLogin, report);
+    // The tray can change it too: read it again when the window comes back.
+    const onFocus = () => api.login().then(setAtLogin, () => {});
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [reload, report]);
+
+  const toggleLogin = (on: boolean) => {
+    setAtLogin(on);
+    api.setLogin(on).catch((e) => {
+      report(e);
+      api.login().then(setAtLogin);
+    });
+  };
 
   const { show } = wall;
   const intake = useIntake({
@@ -138,6 +152,12 @@ export default function App() {
           {activeItem?.name ?? ''}
         </span>
         <div className="ml-auto flex items-center gap-3">
+          {atLogin !== null && (
+            <label className="flex items-center gap-2 text-muted-foreground" title="Starts in the tray with the wallpaper when you sign in">
+              Start at login
+              <Switch checked={atLogin} onChange={toggleLogin} label="Start at login" />
+            </label>
+          )}
           {running && (
             <label className="flex items-center gap-2 text-muted-foreground">
               Pause
@@ -203,9 +223,7 @@ export default function App() {
           <div className="p-3">
             <Preview source={active} version={lookVersion} />
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <Settings schema={schema} values={values} onChange={(k, v) => setValues((s) => ({ ...s, [k]: v }))} send={setLook} />
-          </div>
+          <Settings schema={schema} values={values} onChange={(k, v) => setValues((s) => ({ ...s, [k]: v }))} send={setLook} />
         </aside>
       </div>
     </div>
