@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/ascii-core", "crates/ascii-control", "crates/ascii-script", "crates/ascii-wall"]
+exclude = ["apps/manager/src-tauri"]
 
 [workspace.package]
 edition = "2024"
