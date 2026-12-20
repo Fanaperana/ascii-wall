@@ -24,6 +24,24 @@ fn opaque(canvas: &Canvas) -> Vec<u8> {
     rgba
 }
 
+#[derive(Default)]
+struct Times {
+    step: Vec<Duration>,
+    raster: Vec<Duration>,
+}
+
+/// Mean, 95th percentile and worst, in ms: the worst frames are what the eye sees as stutter.
+fn summary(times: &mut [Duration]) -> String {
+    if times.is_empty() {
+        return "-".into();
+    }
+    times.sort();
+    let ms = |d: Duration| d.as_secs_f64() * 1e3;
+    let mean = times.iter().map(|&d| ms(d)).sum::<f64>() / times.len() as f64;
+    let p95 = ms(times[(times.len() * 95 / 100).min(times.len() - 1)]);
+    format!("mean {mean:.2} p95 {p95:.2} max {:.2} ms", ms(times[times.len() - 1]))
+}
+
 pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
     let (w, h) = s.size;
     let size = atlas.grid_for(w, h);
@@ -47,6 +65,8 @@ pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
     let (cw, ch) = atlas.cell();
     let mut canvas = Canvas::new(w, h);
     let mut frames = Vec::new();
+    let mut times = Times::default();
+    let mut owed = 0.0f32;
     let t0 = Instant::now();
     for i in 0..=steps {
         let mut input = PointerInput::default();
@@ -64,7 +84,22 @@ pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
                 input.clicks.push(p);
             }
         }
+        owed += s.clicks_per_sec * DT;
+        while owed >= 1.0 {
+            owed -= 1.0;
+            // Spread-out points from a fixed sequence, so runs compare.
+            let k = input.clicks.len() as u32 + i * 7919;
+            let at = |salt: u32| ascii_core::hash(k.wrapping_mul(0x9e37_79b9) ^ salt);
+            input.clicks.push(Pointer { col: at(1) * size.cols as f32, row: at(2) * size.rows as f32 });
+        }
+        let step = Instant::now();
         show.tick(DT, input);
+        times.step.push(step.elapsed());
+        if !gif {
+            let raster = Instant::now();
+            canvas.draw(atlas, size, show.scene.glyphs());
+            times.raster.push(raster.elapsed());
+        }
         if gif && i % GIF_EVERY == 0 {
             canvas.draw(atlas, size, show.scene.glyphs());
             let img = RgbaImage::from_raw(w, h, opaque(&canvas)).context("frame size")?;
@@ -81,16 +116,14 @@ pub fn render(s: &Settings, atlas: &Atlas, out: &Path) -> Result<()> {
         eprintln!("render: {n} GIF frames in {:.1} s", t0.elapsed().as_secs_f64());
         return Ok(());
     }
-    let t1 = Instant::now();
-    canvas.draw(atlas, size, show.scene.glyphs());
+    let _ = sim;
     eprintln!(
-        "render: {}x{} grid, {} steps in {:.1} ms ({:.2} ms/step), raster {:.2} ms",
+        "render: {}x{} grid, {} frames: step {}, raster {}",
         size.cols,
         size.rows,
         steps + 1,
-        sim.as_secs_f64() * 1e3,
-        sim.as_secs_f64() * 1e3 / (steps + 1) as f64,
-        t1.elapsed().as_secs_f64() * 1e3
+        summary(&mut times.step),
+        summary(&mut times.raster)
     );
     image::save_buffer(out, &opaque(&canvas), w, h, image::ExtendedColorType::Rgba8)
         .with_context(|| format!("cannot write {}", out.display()))

@@ -29,6 +29,8 @@ pub struct Settings {
     pub seconds: f32,
     /// Headless: click at this screen point halfway through.
     pub click: Option<(i32, i32)>,
+    /// Headless: this many clicks per second at spread-out points (a click storm).
+    pub clicks_per_sec: f32,
     pub size: (u32, u32),
 }
 
@@ -79,7 +81,8 @@ usage: ascii-wall [SOURCE] [options]
   --backdrop K      smooth block behind each glyph, always dimmer than it: 0 off .. 1 full
   --dither D        none | bayer | diffuse (default bayer for blocks and braille)
   --windowed        do not attach to the desktop (debug)
-  --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH
+  --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH;
+                    --clicks N adds N clicks per second; prints step and raster times
   --render OUT.gif  record an animated demo: the pointer sweeps and clicks once";
 
 /// The render override from the flags: none unless one of them was given. Sub-pixel
@@ -135,6 +138,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         render: None,
         seconds: 1.0,
         click: None,
+        clicks_per_sec: 0.0,
         size: (1920, 1080),
     };
     let mut source = None;
@@ -196,6 +200,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
             "--render" => s.render = Some(PathBuf::from(val()?)),
             "--seconds" => s.seconds = val()?.parse::<f32>()?.max(0.0),
             "--click" => s.click = Some(pair(&val()?, ',')?),
+            "--clicks" => s.clicks_per_sec = val()?.parse::<f32>()?.clamp(0.0, 1000.0),
             "--size" => {
                 let (w, h) = pair(&val()?, 'x')?;
                 s.size = (w.max(16) as u32, h.max(16) as u32);

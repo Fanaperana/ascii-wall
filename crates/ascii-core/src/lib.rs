@@ -33,4 +33,4 @@ pub use particles::{ParticleKind, ParticleSpec, Particles};
 pub use raster::{Atlas, Canvas, FontError, draw_into};
 pub use render::{Dither, Mode, Render};
 pub use scene::{Glyph, Scene, Source};
-pub use style::{Grade, Ink, Look, MAX_BACKDROP, Tint};
+pub use style::{Grade, Ink, Look, MAX_BACKDROP, Tint, hash};
