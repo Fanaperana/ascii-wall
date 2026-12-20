@@ -11,3 +11,7 @@
 - Character spacing and opacity settings.
 - README image for the Dot Cross look: needs a photo we own (it shows best on a photo with a clear subject).
 - Cross-platform desktop layer: macOS and Linux X11 (Wayland often forbids a window under the icons). ascii-core already builds anywhere.
+- Manager: the asc11 controls that the core lacks (halftone, line, terminal, retro, font choice, spacing, opacity, FX presets).
+- Manager: video links (YouTube needs yt-dlp and a stream cache; skipped as not realistic for slice 1).
+- Manager: KnobRow syncs its draft value in an effect (lint `set-state-in-effect`); derive it during render instead.
+- Manager: one installer that bundles the wallpaper exe beside the manager.

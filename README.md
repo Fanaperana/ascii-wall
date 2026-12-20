@@ -134,6 +134,24 @@ cargo run --release -p ascii-wall -- C:\Videos\clip.mp4 --style river --particle
 Only use a video that you have the right to use. A stock clip needs a license, and its
 free preview has a watermark that also shows in the ASCII.
 
+## Manager app
+
+`apps/manager` is a desktop app (Tauri v2 + React) that drives the running wallpaper:
+
+- A library of your pictures, videos, mods and effects, with ASCII thumbnails.
+- Drop files, browser images or image links on the window, or paste them with Ctrl+V.
+  Image links are downloaded once, checked, and kept in a cache; a dead link keeps the current wallpaper.
+- Every look setting from `look.toml` as a slider or a choice, with a live preview.
+- A tray icon with Pause and Quit.
+
+```powershell
+cargo build --release -p ascii-wall
+cd apps/manager; pnpm install; pnpm tauri dev
+```
+
+The manager talks to the wallpaper over a local socket (`crates/ascii-control`). It saves settings to
+`look.toml`, so a wallpaper started with `--set` flags ignores those sliders: start it without flags.
+
 ## Make your own wallpaper
 
 A mod is one `.lua` or `.js` file in `%APPDATA%\ascii-wall\mods`. Open it from the tray

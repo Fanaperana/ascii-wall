@@ -9,6 +9,8 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
   — headless render to PNG; use it to check visual changes (screenshot tools cannot see the desktop layer).
   A `.gif` path records an animated demo (pointer sweep plus one click) for the README.
 - `cargo clippy --workspace --all-targets` and `cargo fmt --all` before a commit.
+- Manager (`apps/manager`, its own cargo workspace, pnpm only): `pnpm tauri dev`, `pnpm exec tsc -b`,
+  `pnpm test`, `pnpm lint`; in `src-tauri`: `cargo test`, `cargo clippy --all-targets -- -D warnings`.
 
 ## Architecture
 - `crates/ascii-core`: all logic, no UI and no OS calls. Image→grid (`convert`), effects, pointer physics
@@ -30,6 +32,10 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
 - `mods/`: bundled mods, compiled into the binary and copied to `%APPDATA%\ascii-wall\mods` when missing.
 - `crates/ascii-wall`: Windows binary. `engine` thread steps the scene and draws into a `rune::Pixels`;
   Rune only presents it. `desktop` reparents the window behind the icons; `hook` reads the mouse globally.
+- `crates/ascii-control`: the control socket (JSON lines, `Request`/`Reply`, `VERSION`) and `look.toml`
+  editing (`set_value` keeps comments). The wallpaper serves it from `control.rs`; any client uses `link::request`.
+- `apps/manager`: Tauri app; Rust side (`src-tauri`) owns the library, URL fetch and cache, thumbnails
+  (headless `--render` of the wallpaper exe) and look writes; the React side renders state and calls commands.
 - Dependencies point one way: ascii-wall → ascii-script → ascii-core → (fontdue, thiserror).
 
 ## Invariants
@@ -50,4 +56,6 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
 - `look.toml` applies to pictures, videos and effects, never to mods (they keep their own style);
   `--style`/`--natural`/`--classic` skip it. Flags (`Look`) win over everything.
 - The render mode is fixed per scene (`set_ink` keeps it); a mode change rebuilds the scene.
+- The manager changes the look only through `look.toml` plus `ReloadLook`; it never passes `--set`.
+  Every manager knob must be a key `knobs::set` takes (test `every_knob_is_a_key_the_core_takes...`).
 - Every bundled mod must pass `every_bundled_mod_loads_and_runs_cleanly`.
