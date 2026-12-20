@@ -202,12 +202,13 @@ programs, and each call has a time limit.
 
 ## Light on your PC
 
-| Measured at 2560x1600 on a 16-thread CPU | CPU |
+| Measured at 2560x1600 on a 16-thread CPU (a photo with the noise field, or the `nightcity` mod) | CPU |
 |---|---|
-| Animating, PC quiet | 0.34–0.36 cores (about 2% of the machine) |
-| Animating, every core busy with other work | 0.08–0.13 cores |
-| A window covers the desktop | about 0 |
-| A still picture, mouse not moving | about 0 |
+| Animating, PC quiet | 0.30–0.32 cores (about 2% of the machine) |
+| Animating, half the cores busy with other work | 0.26–0.33 cores |
+| Animating, every core busy with other work | 0.11–0.21 cores |
+| A window covers the desktop | about 0 (0.003 cores) |
+| A still picture with the noise field off, mouse not moving | 0.02 cores |
 
 The frame pacer drops the frame rate to 15 fps as soon as the system gets busy, and it is
 back at full rate about 1.5 s after the load ends. The process keeps normal priority:
