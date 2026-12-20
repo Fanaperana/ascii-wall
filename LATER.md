@@ -10,3 +10,6 @@
 - Slice 2 art styles: halftone, line, particles, terminal, retro.
 - Character spacing and opacity settings.
 - README image for the Dot Cross look: needs a photo we own (it shows best on a photo with a clear subject).
+- Dirty-cell raster: redraw only cells whose glyph changed (about 20% per frame on a still photo with noise, 81-95% on plasma). Raster is about 3 ms mean at 2560x1600.
+- Cross-platform desktop layer: macOS and Linux X11 (Wayland often forbids a window under the icons). ascii-core already builds anywhere.
+- Re-measure the README CPU table: normal priority without EcoQoS uses more CPU under load than the old numbers show.
