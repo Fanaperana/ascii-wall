@@ -11,11 +11,19 @@ use std::collections::BTreeMap;
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Control {
-    Range { min: f32, max: f32, step: f32 },
+    Range {
+        min: f32,
+        max: f32,
+        step: f32,
+    },
     /// `value` is what goes in the file, `label` what the panel shows.
-    Choice { options: Vec<(&'static str, &'static str)> },
+    Choice {
+        options: Vec<(&'static str, &'static str)>,
+    },
     /// A named palette or a `#rrggbb` color.
-    Color { options: Vec<(&'static str, &'static str)> },
+    Color {
+        options: Vec<(&'static str, &'static str)>,
+    },
 }
 
 #[derive(Serialize)]
@@ -52,7 +60,8 @@ const DIRECTIONS: [(&str, &str); 8] = [
 
 /// Every setting, grouped as the panel shows them.
 pub fn schema() -> Vec<Knob> {
-    let defaults: BTreeMap<String, Value> = look::parse(look::DEFAULT).0.into_iter().map(|(k, v)| (k, json_of(&v))).collect();
+    let defaults: BTreeMap<String, Value> =
+        look::parse(look::DEFAULT).0.into_iter().map(|(k, v)| (k, json_of(&v))).collect();
     let builtin = |k: &str, v: Value| defaults.get(k).cloned().unwrap_or(v);
     let k = |key, label, group, hint, control, fallback: Value| Knob {
         key,
@@ -64,16 +73,42 @@ pub fn schema() -> Vec<Knob> {
         default: builtin(key, fallback),
     };
     vec![
-        k("mode", "Art style", "Style", "", choice(&[("ascii", "Classic ASCII"), ("dotcross", "Dot Cross"), ("blocks", "Blocks"), ("braille", "Braille")]), json!("ascii")),
-        k("ramp", "Character set", "Style", "Dark to light", choice(&[
-            (" .:-=+*#%@", "Standard"),
-            (" .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$", "Detailed"),
-            (" .oO@", "Round"),
-            (" .,:;+xX$&", "Soft"),
-            (" #", "Binary"),
-        ]), json!(" .:-=+*#%@")),
+        k(
+            "mode",
+            "Art style",
+            "Style",
+            "",
+            choice(&[
+                ("ascii", "Classic ASCII"),
+                ("dotcross", "Dot Cross"),
+                ("blocks", "Blocks"),
+                ("braille", "Braille"),
+            ]),
+            json!("ascii"),
+        ),
+        k(
+            "ramp",
+            "Character set",
+            "Style",
+            "Dark to light",
+            choice(&[
+                (" .:-=+*#%@", "Standard"),
+                (" .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$", "Detailed"),
+                (" .oO@", "Round"),
+                (" .,:;+xX$&", "Soft"),
+                (" #", "Binary"),
+            ]),
+            json!(" .:-=+*#%@"),
+        ),
         k("font_size", "Font size", "Style", "Glyph size in points", range(6.0, 32.0, 1.0), json!(12)),
-        k("dither", "Dither", "Dither", "", choice(&[("none", "None"), ("bayer", "Bayer"), ("floyd-steinberg", "Floyd-Steinberg")]), json!("none")),
+        k(
+            "dither",
+            "Dither",
+            "Dither",
+            "",
+            choice(&[("none", "None"), ("bayer", "Bayer"), ("floyd-steinberg", "Floyd-Steinberg")]),
+            json!("none"),
+        ),
         k("dither_strength", "Dither strength", "Dither", "", range(0.0, 2.0, 0.05), json!(1.0)),
         k("bg_dither", "Background dither", "Dither", "Sparse dots in dark areas", range(0.0, 1.0, 0.05), json!(0.0)),
         k("inverse_dither", "Inverse dither", "Dither", "", range(0.0, 1.0, 0.05), json!(0.0)),
@@ -82,9 +117,22 @@ pub fn schema() -> Vec<Knob> {
         k("gamma", "Gamma", "Tone", "Above 1 darkens mid tones", range(0.1, 5.0, 0.05), json!(1.0)),
         k("threshold", "Threshold", "Tone", "Levels below this draw nothing", range(0.0, 0.95, 0.01), json!(0.0)),
         k("vignette", "Vignette", "Tone", "", range(0.0, 1.0, 0.05), json!(0.0)),
-        k("color", "Color", "Color", "", Control::Color { options: vec![
-            ("full", "Full color"), ("vivid", "Vivid"), ("grayscale", "Grayscale"), ("matrix", "Matrix green"), ("amber", "Amber monitor"),
-        ] }, json!("vivid")),
+        k(
+            "color",
+            "Color",
+            "Color",
+            "",
+            Control::Color {
+                options: vec![
+                    ("full", "Full color"),
+                    ("vivid", "Vivid"),
+                    ("grayscale", "Grayscale"),
+                    ("matrix", "Matrix green"),
+                    ("amber", "Amber monitor"),
+                ],
+            },
+            json!("vivid"),
+        ),
         k("glow", "Glow", "Color", "Soft blocks around shapes", range(0.0, 1.0, 0.05), json!(0.0)),
         k("backdrop", "Backdrop", "Color", "Block behind each glyph", range(0.0, 1.0, 0.05), json!(0.0)),
         k("shimmer", "Shimmer", "Color", "Bright cells flicker", range(0.0, 1.0, 0.05), json!(0.0)),
@@ -92,7 +140,14 @@ pub fn schema() -> Vec<Knob> {
         k("noise_direction", "Direction", "Noise", "", choice(&DIRECTIONS), json!("right")),
         k("noise_scale", "Noise scale", "Noise", "Feature size, in cells", range(1.0, 200.0, 1.0), json!(24)),
         k("noise_speed", "Noise speed", "Noise", "1 is one feature per 2 s", range(0.0, 5.0, 0.05), json!(1.0)),
-        k("mouse", "Mouse", "Mouse", "", choice(&[("push", "Push"), ("attract", "Attract"), ("off", "Off")]), json!("push")),
+        k(
+            "mouse",
+            "Mouse",
+            "Mouse",
+            "",
+            choice(&[("push", "Push"), ("attract", "Attract"), ("off", "Off")]),
+            json!("push"),
+        ),
         k("mouse_strength", "Hover strength", "Mouse", "", range(0.0, 4.0, 0.05), json!(1.0)),
         k("mouse_radius", "Area size", "Mouse", "Reach, in cells", range(1.0, 200.0, 1.0), json!(32)),
         k("mouse_spread", "Spread", "Mouse", "", range(0.25, 4.0, 0.05), json!(1.0)),

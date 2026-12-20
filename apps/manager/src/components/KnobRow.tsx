@@ -1,16 +1,14 @@
-// One look setting: a slider with its value, a toggle row for a few choices, a select for
-// more, or a palette with a custom color. A changed value shows a reset button.
+// One look setting. A slider shows its value as a field you can type into; a few short choices
+// are a toggle row, more are a select; the color is a palette with a picker. A changed setting
+// shows an accent dot and, on hover, a reset button.
 import { RotateCcw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Slider } from '@/components/ui/slider';
 import { ToggleGroup } from '@/components/ui/toggle-group';
 import type { Knob, Value } from '@/lib/api';
-
-const CUSTOM = 'custom';
-const HEX = /^#[0-9a-f]{6}$/i;
+import { ColorField } from './ColorField';
 
 /** A toggle row only when every label fits a quarter of the 336 px panel on one line. */
 function fitsToggles(options: [string, string][]): boolean {
@@ -26,94 +24,97 @@ export function KnobRow({ knob, value, onChange }: { knob: Knob; value: Value | 
   const current = value ?? knob.default;
   const changed = current !== knob.default;
   const c = knob.control;
-  const reset = changed && (
-    <Button variant="ghost" size="icon-sm" aria-label={`Reset ${knob.label}`} title="Reset" onClick={() => onChange(knob.default, true)}>
-      <RotateCcw className="size-3" />
-    </Button>
-  );
-  const head = (right?: React.ReactNode) => (
-    <div className="flex h-6 items-center gap-1">
-      <span className="truncate text-[12px] text-muted-foreground" title={knob.hint || undefined}>
-        {knob.label}
-      </span>
-      <span className="ml-auto flex items-center gap-1">
-        {reset}
-        {right}
-      </span>
-    </div>
-  );
 
+  let body: ReactNode;
+  let right: ReactNode = null;
   if (c.kind === 'range') {
     const n = typeof current === 'number' ? current : Number(current);
-    return (
-      <div>
-        {head(<span className="w-10 text-right text-[12px] tabular-nums">{n.toFixed(decimals(c.step))}</span>)}
-        <Slider value={[n]} min={c.min} max={c.max} step={c.step} onValueChange={([v]) => onChange(v, false)} onValueCommit={([v]) => onChange(v, true)} aria-label={knob.label} />
-        {knob.hint && <div className="mt-0.5 truncate text-[12px] text-faint">{knob.hint}</div>}
-      </div>
-    );
-  }
-
-  if (c.kind === 'choice') {
+    right = <NumberField value={n} min={c.min} max={c.max} step={c.step} label={knob.label} onCommit={(v) => onChange(v, true)} />;
+    body = <Slider value={[n]} min={c.min} max={c.max} step={c.step} onValueChange={([v]) => onChange(v, false)} onValueCommit={([v]) => onChange(v, true)} aria-label={knob.label} />;
+  } else if (c.kind === 'choice') {
     const text = String(current);
-    const control =
-      fitsToggles(c.options) ? (
-        <ToggleGroup className="flex w-full [&>*]:flex-1" value={text} onValueChange={(v) => v && onChange(v, true)} aria-label={knob.label} items={c.options.map(([v, l]) => ({ value: v, label: l }))} />
-      ) : (
-        <Select className="w-full" aria-label={knob.label} value={text} onChange={(e) => onChange(e.target.value, true)}>
-          {!c.options.some(([v]) => v === text) && <option value={text}>Custom</option>}
-          {c.options.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </Select>
-      );
-    return (
-      <div>
-        {head()}
-        {control}
-        {knob.hint && <div className="mt-0.5 truncate text-[12px] text-faint">{knob.hint}</div>}
-      </div>
+    body = fitsToggles(c.options) ? (
+      <ToggleGroup className="flex w-full [&>*]:flex-1" value={text} onValueChange={(v) => v && onChange(v, true)} aria-label={knob.label} items={c.options.map(([v, l]) => ({ value: v, label: l }))} />
+    ) : (
+      <Select className="w-full" aria-label={knob.label} value={text} onChange={(e) => onChange(e.target.value, true)}>
+        {!c.options.some(([v]) => v === text) && <option value={text}>Custom</option>}
+        {c.options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </Select>
     );
+  } else {
+    body = <ColorField value={String(current)} options={c.options} onChange={(v) => onChange(v, true)} />;
   }
 
-  return <ColorRow knob={knob} value={String(current)} head={head()} onChange={(v) => onChange(v, true)} />;
+  return (
+    <div className="group/knob flex flex-col gap-1.5">
+      <div className="flex h-6 items-center gap-1.5">
+        <span className="truncate text-[13px]" title={knob.hint || undefined}>
+          {knob.label}
+        </span>
+        {changed && <span className="size-1.5 shrink-0 rounded-full bg-signal" aria-label="changed" />}
+        {knob.hint && <span className="truncate text-[12px] text-faint">{knob.hint}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          {changed && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Reset ${knob.label}`}
+              title="Reset to default"
+              className="opacity-0 transition-opacity group-hover/knob:opacity-100 focus-visible:opacity-100"
+              onClick={() => onChange(knob.default, true)}
+            >
+              <RotateCcw className="size-3" />
+            </Button>
+          )}
+          {right}
+        </span>
+      </div>
+      {body}
+    </div>
+  );
 }
 
-function ColorRow({ knob, value, head, onChange }: { knob: Knob; value: string; head: React.ReactNode; onChange(v: Value): void }) {
-  const opts = knob.control.kind === 'color' ? knob.control.options : [];
-  const named = opts.some(([v]) => v === value);
-  const [hex, setHex] = useState(named ? '#46ff78' : value);
-  useEffect(() => {
-    if (!named) setHex(value);
-  }, [named, value]);
+/** The slider's value: reads as text, edits as a field (Enter or blur applies, Escape cancels,
+ *  arrow keys step). Out-of-range input is clamped. */
+function NumberField({ value, min, max, step, label, onCommit }: { value: number; min: number; max: number; step: number; label: string; onCommit(v: number): void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const places = decimals(step);
+  const apply = (text: string) => {
+    setDraft(null);
+    const n = Number(text);
+    if (text.trim() === '' || !Number.isFinite(n)) return;
+    const snapped = Math.round(Math.min(max, Math.max(min, n)) / step) * step;
+    const v = Number(snapped.toFixed(places));
+    if (v !== value) onCommit(v);
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') e.currentTarget.blur();
+    else if (e.key === 'Escape') {
+      setDraft(null);
+      e.currentTarget.blur();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const n = Number(draft ?? value) + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1);
+      setDraft(Math.min(max, Math.max(min, n)).toFixed(places));
+    }
+  };
   return (
-    <div>
-      {head}
-      <div className="flex gap-2">
-        <Select className="min-w-0 flex-1" aria-label={knob.label} value={named ? value : CUSTOM} onChange={(e) => onChange(e.target.value === CUSTOM ? hex : e.target.value)}>
-          {opts.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-          <option value={CUSTOM}>Custom</option>
-        </Select>
-        {!named && (
-          <Input
-            className="w-28 font-mono"
-            aria-label="Custom color"
-            value={hex}
-            spellCheck={false}
-            onChange={(e) => {
-              setHex(e.target.value);
-              if (HEX.test(e.target.value)) onChange(e.target.value.toLowerCase());
-            }}
-          />
-        )}
-      </div>
-      {!named && !HEX.test(hex) && <div className="mt-0.5 text-[12px] text-red">Use #rrggbb</div>}
-    </div>
+    <input
+      aria-label={`${label} value`}
+      inputMode="decimal"
+      value={draft ?? value.toFixed(places)}
+      onFocus={(e) => {
+        setDraft(value.toFixed(places));
+        e.currentTarget.select();
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => draft !== null && apply(e.target.value)}
+      onKeyDown={onKey}
+      className="h-6 w-14 rounded-md border border-transparent bg-transparent px-1.5 text-right text-[12px] tabular-nums outline-none transition-colors hover:border-border focus:border-ring focus:bg-card"
+    />
   );
 }
