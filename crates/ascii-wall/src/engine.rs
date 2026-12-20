@@ -4,7 +4,7 @@
 
 use crate::hook::{self, MouseEvent};
 use crate::lookfile;
-use crate::lowimpact::{self, Load};
+use crate::lowimpact::Load;
 use crate::show::{PointerInput, Show};
 use crate::sources::Input;
 use ascii_core::{Atlas, Ink, Look, Pacer, ParticleSpec, Pointer, Render, draw_into};
@@ -69,7 +69,6 @@ fn open(cfg: &Config, input: &Input) -> Option<Show> {
 }
 
 fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on_quit: impl FnOnce()) {
-    lowimpact::background_thread();
     let mouse = hook::start();
     let fallback = Input::Effect(ascii_core::EffectKind::Plasma);
     let Some(mut show) = open(&cfg, &input).or_else(|| open(&cfg, &fallback)) else { return };
@@ -86,6 +85,9 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
     let mut last = Instant::now();
     let mut work_ms = 0.0f32;
     let mut stats = (0u32, Duration::ZERO, Instant::now());
+    // Gaps between drawn frames this period: uneven gaps are what the eye sees as stutter.
+    let mut gaps: Vec<f32> = Vec::new();
+    let mut last_frame: Option<Instant> = None;
 
     loop {
         let started = Instant::now();
@@ -173,20 +175,33 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
             draw_into(&mut out, w, h, &cfg.atlas, show.scene.size(), show.scene.glyphs());
             spare = frame.replace(w, h, out);
             stats.0 += 1;
+            let shown = Instant::now();
+            if let Some(prev) = last_frame {
+                gaps.push((shown - prev).as_secs_f32() * 1000.0);
+            }
+            last_frame = Some(shown);
+        } else {
+            last_frame = None;
         }
         let spent = started.elapsed();
         work_ms = spent.as_secs_f32() * 1000.0;
         stats.1 += spent;
         if stats.2.elapsed() >= Duration::from_secs(10) {
             if stats.0 > 0 {
+                gaps.sort_by(f32::total_cmp);
+                let at = |q: usize| gaps.get((gaps.len() * q / 100).min(gaps.len().saturating_sub(1))).copied();
                 eprintln!(
-                    "engine: {} frames in 10 s, {:.2} ms/frame, pacer {:.0} fps",
+                    "engine: {} frames in 10 s, {:.2} ms/frame, pacer {:.0} fps, gap p50 {:.1} p95 {:.1} max {:.1} ms",
                     stats.0,
                     stats.1.as_secs_f64() * 1000.0 / stats.0 as f64,
-                    pacer.fps()
+                    pacer.fps(),
+                    at(50).unwrap_or(0.0),
+                    at(95).unwrap_or(0.0),
+                    gaps.last().copied().unwrap_or(0.0)
                 );
             }
             stats = (0, Duration::ZERO, Instant::now());
+            gaps.clear();
         }
         // Paused or hidden: wake rarely, but often enough to notice the desktop again.
         let tick = Duration::from_secs_f32(1.0 / pacer.fps());

@@ -36,7 +36,7 @@
 - **Ink styles:** `classic`, `snow`, `gold`, `river` and `sea`. Add particles: `snow`, `sparkle` or `dust`.
 - **Six night scenes drawn in code**, with no video file: `nightcity`, `moonpeak`, `aurora`, `moonsea`, `desert` and `underwater`. Each one reacts to the mouse in its own way.
 - **Mods in Lua or JavaScript.** One file is one wallpaper. Save the file and the wallpaper reloads in less than a second.
-- **Light on your PC.** It runs in Windows efficiency mode and stops drawing when a window covers the desktop. It also slows down when your apps need the CPU.
+- **Light on your PC.** It stops drawing when a window covers the desktop, and it lowers its frame rate when your apps need the CPU.
 
 ## Gallery
 
@@ -209,9 +209,9 @@ programs, and each call has a time limit.
 | A window covers the desktop | about 0 |
 | A still picture, mouse not moving | about 0 |
 
-The process runs in Windows efficiency mode (EcoQoS) at idle priority, so your apps
-always come first. The frame pacer drops the frame rate as soon as the system gets busy,
-and it recovers slowly.
+The frame pacer drops the frame rate to 15 fps as soon as the system gets busy, and it is
+back at full rate about 1.5 s after the load ends. The process keeps normal priority:
+at idle priority Windows stalled it for seconds under load, which looked like a freeze.
 
 ## How it works
 

@@ -1,5 +1,5 @@
 //! Frame pacing that yields to the user's apps: the wallpaper slows down when the system
-//! is busy or when its own frames get expensive, and speeds back up slowly.
+//! is busy or when its own frames get expensive, and speeds back up within a few seconds.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pacer {
@@ -12,7 +12,10 @@ pub struct Pacer {
 const BUSY: f32 = 0.55;
 /// Above this the wallpaper drops to its floor rate.
 const VERY_BUSY: f32 = 0.85;
-const FLOOR_FPS: f32 = 4.0;
+/// Still smooth motion: a lower floor saved little CPU and read as a frozen wallpaper.
+const FLOOR_FPS: f32 = 15.0;
+/// Recovery per update (two updates a second): from the floor to 30 fps in about 1.5 s.
+const RECOVER: f32 = 1.25;
 /// Own work may use at most this share of each frame interval.
 const WORK_SHARE: f32 = 0.35;
 
@@ -27,7 +30,7 @@ impl Pacer {
     }
 
     /// Updates the rate from system CPU use (0..=1) and the last frame's own work in ms.
-    /// Drops at once; recovers by 10% per update so a short pause in load does not flap.
+    /// Drops at once; recovers by `RECOVER` per update so a short pause in load does not flap.
     pub fn update(&mut self, system_busy: f32, work_ms: f32) -> f32 {
         let load_cap = if system_busy >= VERY_BUSY {
             FLOOR_FPS
@@ -39,7 +42,7 @@ impl Pacer {
         };
         let work_cap = if work_ms > 0.0 { 1000.0 * WORK_SHARE / work_ms } else { self.target };
         let want = load_cap.min(work_cap).clamp(FLOOR_FPS.min(self.target), self.target);
-        self.current = if want < self.current { want } else { (self.current * 1.1).min(want) };
+        self.current = if want < self.current { want } else { (self.current * RECOVER).min(want) };
         self.current
     }
 }
@@ -55,12 +58,12 @@ mod tests {
     }
 
     #[test]
-    fn busy_system_drops_at_once_and_recovers_slowly() {
+    fn busy_system_drops_to_the_floor_and_recovers_in_a_few_updates() {
         let mut p = Pacer::new(30);
         assert_eq!(p.update(0.95, 3.0), FLOOR_FPS);
         let next = p.update(0.1, 3.0);
-        assert!(next > FLOOR_FPS && next < 5.0, "recovers 10% per update: {next}");
-        for _ in 0..60 {
+        assert_eq!(next, FLOOR_FPS * RECOVER, "recovers by RECOVER per update");
+        for _ in 0..4 {
             p.update(0.1, 3.0);
         }
         assert_eq!(p.fps(), 30.0);

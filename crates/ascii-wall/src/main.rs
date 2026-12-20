@@ -63,7 +63,6 @@ fn run() -> Result<()> {
     if let Some(out) = settings.render.clone() {
         return snapshot::render(&settings, &atlas(settings.font_size, 1.0)?, &out);
     }
-    lowimpact::enter_efficiency_mode();
 
     rune::run_windows(move |displays| {
         let display = displays.iter().find(|d| d.primary).or(displays.first()).cloned();

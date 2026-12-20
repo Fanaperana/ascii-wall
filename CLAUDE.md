@@ -39,8 +39,9 @@ Live ASCII wallpaper for Windows, built on Rune (github.com/anomalyco/rune, pinn
 - Raster is single-threaded on purpose: thread pools raised total CPU (measured 0.86 vs 0.57 cores).
 - Mods are untrusted: no io/os/package/load in Lua, no fs in JS, a time limit per hook, bad commands are
   skipped and reported, never a panic. A broken reload keeps the last good mod running.
-- Low impact: the process runs in efficiency mode (EcoQoS, idle priority) and the engine thread in
-  background mode; `Pacer` drops the frame rate at once when system CPU is high and recovers slowly.
+- Low impact comes from the `Pacer` (drops to 15 fps at once when system CPU is high, recovers
+  in ~1.5 s), not from priority: keep normal priority and no EcoQoS. Measured: idle/below-normal
+  priority stalled frames 2.5–6.8 s under load; EcoQoS doubled frame work (7 → 13 ms).
 - A backdrop block is never brighter than its own glyph and never jumps more than `MAX_STEP` from a
   neighbor (user rule: blocks always blend, never outshine). Empty cells, text and particles get none.
 - `look.toml` applies to pictures, videos and effects, never to mods (they keep their own style);
