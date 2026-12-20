@@ -24,6 +24,8 @@ pub struct Settings {
     pub font_given: bool,
     pub particles: Option<ParticleSpec>,
     pub windowed: bool,
+    /// Show the tray icon; the manager app starts the wallpaper with `--no-tray`.
+    pub tray: bool,
     /// Headless: write this PNG (last frame) or GIF (animated demo) and exit, with no window.
     pub render: Option<PathBuf>,
     pub seconds: f32,
@@ -80,7 +82,8 @@ usage: ascii-wall [SOURCE] [options]
   --look FILE|none  read the look from FILE, or ignore look.toml
   --backdrop K      smooth block behind each glyph, always dimmer than it: 0 off .. 1 full
   --dither D        none | bayer | diffuse (default bayer for blocks and braille)
-  --windowed        do not attach to the desktop (debug)
+  --windowed        do not attach to the desktop (debug); no control socket
+  --no-tray         no tray icon (the manager app has its own)
   --render OUT.png  draw headless and exit; with --seconds S, --click X,Y, --size WxH;
                     --clicks N adds N clicks per second; prints step and raster times
   --render OUT.gif  record an animated demo: the pointer sweeps and clicks once";
@@ -135,6 +138,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
         font_given: false,
         particles: None,
         windowed: false,
+        tray: true,
         render: None,
         seconds: 1.0,
         click: None,
@@ -197,6 +201,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Settings> {
                 dither = Some(Dither::parse(&name).with_context(|| format!("unknown dither {name}"))?);
             }
             "--windowed" => s.windowed = true,
+            "--no-tray" => s.tray = false,
             "--render" => s.render = Some(PathBuf::from(val()?)),
             "--seconds" => s.seconds = val()?.parse::<f32>()?.max(0.0),
             "--click" => s.click = Some(pair(&val()?, ',')?),

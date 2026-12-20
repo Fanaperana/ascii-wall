@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod control;
 mod desktop;
 mod engine;
 mod hook;
@@ -70,6 +71,10 @@ fn run() -> Result<()> {
         let rect = (pos.0, pos.1, size.0 as i32, size.1 as i32);
         let frame = Pixels::new();
         let (tx, rx) = channel();
+        let status = control::Shared::default();
+        if !settings.windowed {
+            control::start(tx.clone(), status.clone());
+        }
         let window_slot: Arc<Mutex<Option<WindowHandle>>> = Arc::new(Mutex::new(None));
         let hwnd_slot: Arc<Mutex<Option<isize>>> = Arc::new(Mutex::new(None));
 
@@ -84,6 +89,7 @@ fn run() -> Result<()> {
                     look_file: settings.look_file.clone(),
                     particles: settings.particles.clone(),
                     windowed: settings.windowed,
+                    status: status.clone(),
                 };
                 let (window_q, hwnd_q) = (window_slot.clone(), hwnd_slot.clone());
                 let spawned = engine::spawn(cfg, settings.input.clone(), frame.clone(), rx, move || {
@@ -109,7 +115,7 @@ fn run() -> Result<()> {
             .windows(|w| w.tool_window(true).no_activate(true));
         let spec =
             AppSpec::new("ASCII Wallpaper", (size.0 as f32, size.1 as f32), || State { frame: Pixels::new() }, view);
-        let windowed = settings.windowed;
+        let (windowed, tray) = (settings.windowed, settings.tray);
         vec![WindowSpec::new("wallpaper", spec).state(State { frame }).options(options).on_created(move |window| {
             let hwnd = hwnd_of(&window);
             *window_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(window);
@@ -121,8 +127,13 @@ fn run() -> Result<()> {
                 }
                 *hwnd_slot.lock().unwrap_or_else(|e| e.into_inner()) = hwnd;
             }
-            // The tray lives as long as the process.
-            std::mem::forget(tray::start(tx));
+            if tray {
+                // The tray lives as long as the process.
+                std::mem::forget(tray::start(tx));
+            } else {
+                // The engine quits when every sender is gone; without a tray, keep this one.
+                std::mem::forget(tx);
+            }
         })]
     });
     Ok(())

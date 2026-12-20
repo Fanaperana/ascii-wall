@@ -1,51 +1,11 @@
-//! `look.toml`: the user's look settings, one `key = value` per line, read at start and
-//! again whenever the file changes. Keys are the ones `ascii_core::set` takes. Applies to
-//! pictures, videos and effects; a mod keeps its own style.
+//! `look.toml`: the user's look settings, read at start and again whenever the file
+//! changes. The text format lives in `ascii_control::look`. Applies to pictures, videos and
+//! effects; a mod keeps its own style.
 
+pub use ascii_control::look::{DEFAULT, Entry, parse, path, value};
 use ascii_core::{Ink, Setting, set};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
-
-/// The seeded file: the default look, with every key documented.
-pub const DEFAULT: &str = r##"# ascii-wall look. Save this file and the wallpaper updates within a second.
-# Applies to pictures, videos and effects (a mod keeps its own style).
-# Remove a line to use the built-in default for it.
-
-# Art style: ascii | dotcross | blocks | braille
-mode = "dotcross"
-# Dither: none | bayer | floyd-steinberg
-dither = "floyd-steinberg"
-dither_strength = 1.05   # 0..2
-bg_dither = 0.2          # 0..1: sparse dots in dark areas
-inverse_dither = 0.0     # 0..1
-
-brightness = -0.2        # -1..1
-contrast = 0.7           # 0..3, 1 is neutral
-vignette = 0.0           # 0..1
-
-# Color: full | vivid | grayscale | matrix | amber | "#rrggbb"
-color = "grayscale"
-glow = 0.0               # 0..1: soft cell-sized blocks around shapes (tiles at low values)
-backdrop = 0.0           # 0..1: smooth block behind each glyph
-
-# Noise field: moves a still picture.
-noise = 0.45             # 0..1, 0 is off
-noise_direction = "down" # up | down | left | right | up-left | up-right | down-left | down-right
-noise_scale = 24         # feature size, in cells
-noise_speed = 0.5        # 0..20, 1 = one feature per 2 s
-
-# Mouse: push | attract | off
-mouse = "push"
-mouse_strength = 1.0     # 0..4
-mouse_radius = 32        # reach, in cells
-mouse_spread = 1.0       # 0.25..4
-
-font_size = 12           # read at start only
-"##;
-
-pub fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ascii-wall").join("look.toml"))
-}
 
 /// Writes the default file when there is none. Errors only cost the default, so they are logged.
 pub fn seed() {
@@ -58,50 +18,6 @@ pub fn seed() {
     }
     if let Err(e) = std::fs::write(&path, DEFAULT) {
         eprintln!("cannot write {}: {e}", path.display());
-    }
-}
-
-/// One `key = value` line.
-pub type Entry = (String, Setting);
-
-/// Parses the text. Bad lines are reported with their line number and skipped.
-pub fn parse(text: &str) -> (Vec<Entry>, Vec<String>) {
-    let (mut entries, mut errors) = (Vec::new(), Vec::new());
-    for (n, raw) in text.lines().enumerate() {
-        let line = strip_comment(raw).trim();
-        if line.is_empty() {
-            continue;
-        }
-        match line.split_once('=') {
-            Some((k, v)) if !k.trim().is_empty() => entries.push((k.trim().to_string(), value(v.trim()))),
-            _ => errors.push(format!("line {}: expected key = value", n + 1)),
-        }
-    }
-    (entries, errors)
-}
-
-/// A `#` starts a comment unless it is inside quotes (so "#ff8800" survives).
-fn strip_comment(line: &str) -> &str {
-    let mut quoted = false;
-    for (i, c) in line.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '#' if !quoted => return &line[..i],
-            _ => {}
-        }
-    }
-    line
-}
-
-/// A number, `true`/`false`, or text (quotes optional).
-pub fn value(v: &str) -> Setting {
-    if let Ok(n) = v.parse::<f32>() {
-        return Setting::Num(n);
-    }
-    match v {
-        "true" => Setting::Bool(true),
-        "false" => Setting::Bool(false),
-        _ => Setting::Text(v.trim_matches('"').to_string()),
     }
 }
 
@@ -133,6 +49,7 @@ pub struct Watcher {
     path: PathBuf,
     modified: Option<SystemTime>,
     last_check: Instant,
+    forced: bool,
 }
 
 const CHECK: Duration = Duration::from_millis(400);
@@ -140,15 +57,24 @@ const CHECK: Duration = Duration::from_millis(400);
 impl Watcher {
     pub fn new(path: PathBuf) -> Self {
         let modified = modified(&path);
-        Self { path, modified, last_check: Instant::now() }
+        Self { path, modified, last_check: Instant::now(), forced: false }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// True once after each change on disk.
+    /// Makes the next `changed` true, without waiting for the file check.
+    pub fn force(&mut self) {
+        self.forced = true;
+    }
+
+    /// True once after each change on disk, or after `force`.
     pub fn changed(&mut self) -> bool {
+        if std::mem::take(&mut self.forced) {
+            self.modified = modified(&self.path);
+            return true;
+        }
         if self.last_check.elapsed() < CHECK {
             return false;
         }

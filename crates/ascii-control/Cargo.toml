@@ -1,0 +1,13 @@
+[package]
+name = "ascii-control"
+description = "How other programs control a running ascii-wall: the request protocol, the local socket and look.toml editing."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+ascii-core = { workspace = true }
+interprocess = "2.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

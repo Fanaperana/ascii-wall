@@ -37,6 +37,14 @@ impl Input {
         })
     }
 
+    /// The text `parse` turns back into this input.
+    pub fn arg(&self) -> String {
+        match self {
+            Self::Effect(k) => k.name().to_string(),
+            Self::Image(p) | Self::Gif(p) | Self::Video(p) | Self::Mod(p) => p.display().to_string(),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Self::Effect(k) => k.name().to_string(),

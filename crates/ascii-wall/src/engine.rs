@@ -20,6 +20,8 @@ pub enum Command {
     SetRender(Option<Render>),
     /// Override the backdrop strength (None: back to the style's).
     SetBackdrop(Option<f32>),
+    /// Re-read `look.toml` now.
+    ReloadLook,
     Quit,
 }
 
@@ -35,6 +37,8 @@ pub struct Config {
     pub look_file: Option<std::path::PathBuf>,
     /// Skip the over-desktop and covered-desktop checks (windowed debug mode).
     pub windowed: bool,
+    /// What the control socket reports; the engine keeps it current.
+    pub status: crate::control::Shared,
 }
 
 /// How often to check whether a maximized window hides the desktop, and to read system load.
@@ -68,6 +72,10 @@ fn open(cfg: &Config, input: &Input) -> Option<Show> {
     }
 }
 
+fn report(cfg: &Config, change: impl FnOnce(&mut ascii_control::Status)) {
+    change(&mut cfg.status.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
 fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>, on_quit: impl FnOnce()) {
     let mouse = hook::start();
     let fallback = Input::Effect(ascii_core::EffectKind::Plasma);
@@ -79,6 +87,12 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
     let (cw, ch) = cfg.atlas.cell();
     let mut pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
     let mut look_watch = cfg.look_file.clone().map(lookfile::Watcher::new);
+    report(&cfg, |st| {
+        st.version = ascii_control::protocol::VERSION;
+        st.pid = std::process::id();
+        st.source = current.arg();
+        st.look_file = cfg.look_file.as_ref().map(|p| p.display().to_string());
+    });
     let mut load = Load::new();
     let mut paused = false;
     let mut visible = true;
@@ -99,6 +113,7 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
                         show = s;
                         pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
                         current = input;
+                        report(&cfg, |st| st.source = current.arg());
                     }
                 }
                 Ok(cmd @ (Command::SetRender(_) | Command::SetBackdrop(_))) => {
@@ -113,7 +128,15 @@ fn run(mut cfg: Config, input: Input, frame: Pixels, commands: Receiver<Command>
                         pacer = Pacer::new(show.fps.unwrap_or(cfg.fps));
                     }
                 }
-                Ok(Command::SetPaused(p)) => paused = p,
+                Ok(Command::SetPaused(p)) => {
+                    paused = p;
+                    report(&cfg, |st| st.paused = p);
+                }
+                Ok(Command::ReloadLook) => {
+                    if let Some(watch) = &mut look_watch {
+                        watch.force();
+                    }
+                }
                 Ok(Command::Quit) | Err(TryRecvError::Disconnected) => {
                     on_quit();
                     return;
