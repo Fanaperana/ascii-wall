@@ -127,6 +127,8 @@ const MAX_RIPPLES: usize = 8;
 /// The default push, the unit for cursor and script strengths.
 const BASE_PUSH: f32 = 260.0;
 const REST: f32 = 0.002;
+/// exp(-x^2) < 0.01 past this many ripple widths from the ring.
+const BAND_CUT: f32 = 2.15;
 
 impl Field {
     pub fn new(size: GridSize, aspect: f32) -> Self {
@@ -196,6 +198,18 @@ impl Field {
         }
         self.ripples.retain(|r| r.age < t.ripple_life);
 
+        // Each ripple's ring, as squared inner and outer radii: outside it the band is below
+        // the 0.01 cut, so most cells skip the sqrt and exp. Many clicks stay cheap.
+        let reach = t.ripple_width * BAND_CUT;
+        let rings: Vec<(Pointer, f32, f32, f32, f32)> = self
+            .ripples
+            .iter()
+            .map(|r| {
+                let ring = t.ripple_speed * r.age;
+                let inner = (ring - reach).max(0.0);
+                (r.at, ring, inner * inner, (ring + reach).powi(2), 1.0 - r.age / t.ripple_life)
+            })
+            .collect();
         let mut moving = false;
         for row in 0..self.size.rows {
             for col in 0..self.size.cols {
@@ -218,12 +232,14 @@ impl Field {
                         glow = glow.max(k2.abs() * 0.6);
                     }
                 }
-                for r in &self.ripples {
-                    let (dx, dy) = (cx - r.at.col, (cy - r.at.row) * self.aspect);
-                    let d = (dx * dx + dy * dy).sqrt();
-                    let ring = t.ripple_speed * r.age;
+                for &(at, ring, inner2, outer2, fade) in &rings {
+                    let (dx, dy) = (cx - at.col, (cy - at.row) * self.aspect);
+                    let d2 = dx * dx + dy * dy;
+                    if d2 < inner2 || d2 > outer2 {
+                        continue;
+                    }
+                    let d = d2.sqrt();
                     let band = (-((d - ring) / t.ripple_width).powi(2)).exp();
-                    let fade = 1.0 - r.age / t.ripple_life;
                     let k = band * fade;
                     if k > 0.01 {
                         let inv = 1.0 / d.max(0.3);
